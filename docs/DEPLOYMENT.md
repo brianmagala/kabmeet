@@ -7,6 +7,8 @@
 4. First start prints a one-time admin setup code (or set `ADMIN_SETUP_CODE`).
 
 ## 2. Video (LiveKit)
+What it is, where to get it, what machine it needs and a troubleshooting table are in the README section "Live Video: The Video Server You Need (LiveKit)". The steps below are the short version.
+
 Kabmeet works without video: Rooms show "Video is not configured on this server" and chat, hands and the workspace still run. To turn video on:
 
 1. Start LiveKit: edit `infra/livekit/livekit.yaml` (key pair, TURN domain, certificate paths), then `docker compose -f infra/livekit/docker-compose.yml up -d`.

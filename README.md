@@ -18,12 +18,13 @@
    - [Option A: Quick Start (Single-Server Web + API + WebSocket App)](#option-a-quick-start-single-server-web--api--websocket-app)
    - [Option B: Full Self-Hosted Monorepo (`kabmeet/`)](#option-b-full-self-hosted-monorepo-kabmeet)
    - [Option C: Production Campus Server with Docker Compose](#option-c-production-campus-server-with-docker-compose)
-9. [Environment Variables](#environment-variables)
-10. [Useful Scripts & Testing](#useful-scripts--testing)
-11. [Campus Hosting, Bandwidth & Data Saver Design](#campus-hosting-bandwidth--data-saver-design)
-12. [Security, Privacy & Safe Use](#security-privacy--safe-use)
-13. [Development Roadmap & Status](#development-roadmap--status)
-14. [Contributing & Documentation](#contributing--documentation)
+9. [Live Video: The Video Server You Need (LiveKit)](#live-video-the-video-server-you-need-livekit)
+10. [Environment Variables](#environment-variables)
+11. [Useful Scripts & Testing](#useful-scripts--testing)
+12. [Campus Hosting, Bandwidth & Data Saver Design](#campus-hosting-bandwidth--data-saver-design)
+13. [Security, Privacy & Safe Use](#security-privacy--safe-use)
+14. [Development Roadmap & Status](#development-roadmap--status)
+15. [Contributing & Documentation](#contributing--documentation)
 
 ---
 
@@ -247,6 +248,91 @@ For Nginx reverse-proxy SSL setup, UDP port ranges for LiveKit/coturn, and daily
 
 ---
 
+## Live Video: The Video Server You Need (LiveKit)
+
+Camera, microphone and screen sharing in Kabmeet run on **LiveKit**, a free, open-source video server that you host yourself. Everything stays on the Kabmeet site: students never leave it, and no third-party meeting app or page is involved.
+
+**Without LiveKit, Kabmeet still runs** (chat, hands, polls, Q&A, the workspace, events, badges), but camera, microphone and screen share all fail together with "Video is not configured on this server". Setting it up is what turns them on.
+
+### What it is, in plain words
+- A small program that runs on a machine that is always on and reachable from the internet.
+- It is invisible to students. They open Kabmeet; Kabmeet quietly asks LiveKit to carry the video.
+- Free: open source (Apache 2.0), no licence fee, no per-minute charge.
+
+### Where to get it
+| What | Where |
+| :--- | :--- |
+| Server program | https://github.com/livekit/livekit |
+| Official Docker image | `livekit/livekit-server` on Docker Hub (Kabmeet's `infra/livekit/docker-compose.yml` pins a tested version) |
+| Documentation | https://docs.livekit.io |
+| Config and Compose files for Kabmeet | `infra/livekit/livekit.yaml` and `infra/livekit/docker-compose.yml` in this repository |
+
+You do not download it by hand. Docker fetches it for you when you run the Compose command below.
+
+### What the machine needs
+| Requirement | Why |
+| :--- | :--- |
+| Linux with **Docker** and Docker Compose | Runs LiveKit from the official image |
+| Always on, with a **public IP address** | Browsers connect to it directly for video |
+| A **DNS name with https**, for example `video.kab.ac.ug` | Browsers refuse camera, microphone and screen capture on plain `http://` (except `localhost`) |
+| A second DNS name for TURN, for example `turn.kab.ac.ug` (can point at the same machine) | Lets students on strict campus networks connect |
+| A TLS certificate for those names (Let's Encrypt is free) | Required for https and TURN over TLS |
+| Open firewall ports (table below) | Video travels on these |
+| About 2 CPU cores and 2 GB RAM for a club-sized session; 4 cores for around 50 viewers | Measure before a big event |
+
+### Where to run it
+| Option | Best for | Catch |
+| :--- | :--- | :--- |
+| **University server** (ask IT) | The permanent setup | IT opens the firewall ports and gives you a `kab.ac.ug` name |
+| **Small rented cloud server (VPS)** | Starting now without waiting for IT | A few dollars a month; you set up https yourself |
+| **Your own laptop** | Testing only | Works on your machine or local Wi-Fi only, and stops when the laptop sleeps |
+
+Kabmeet and LiveKit can run on the same machine or on two. If the **site is shown inside `ai.kab.ac.ug/indabax`**, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 4 for the iframe `allow` setting that camera and microphone need.
+
+### Install steps
+1. **Make a key pair** (this is the "password" between Kabmeet and LiveKit):
+   ```bash
+   docker run --rm livekit/livekit-server generate-keys
+   ```
+   It prints an API key and an API secret. Keep the secret private.
+2. **Edit `infra/livekit/livekit.yaml`**: put the key and secret under `keys:`, set `turn.domain` to your TURN name, and set the certificate paths.
+3. **Start LiveKit**:
+   ```bash
+   docker compose -f infra/livekit/docker-compose.yml up -d
+   ```
+4. **Put https in front of port 7880** with Nginx or Caddy, so browsers reach it at `wss://video.kab.ac.ug`.
+5. **Tell Kabmeet** by adding three lines to `.env`, then restart Kabmeet:
+   ```bash
+   LIVEKIT_URL=wss://video.kab.ac.ug
+   LIVEKIT_API_KEY=<the key from step 1>
+   LIVEKIT_API_SECRET=<the secret from step 1>
+   ```
+   If Kabmeet and LiveKit share a machine, also set `LIVEKIT_API_URL=http://localhost:7880` so the server talks to LiveKit directly.
+6. **Test**: open a session as a host, turn the camera on, then join from a phone on mobile data (not campus Wi-Fi). Test from campus Wi-Fi too.
+
+### Firewall ports to open on the LiveKit machine
+| Port | Protocol | Use |
+| :--- | :--- | :--- |
+| 443 (or your proxy port) | TCP | https and `wss://` signalling (proxied to 7880) |
+| 7881 | TCP | Video when UDP is blocked |
+| 50000-50200 | UDP | Video |
+| 3478 | UDP | TURN |
+| 5349 | TCP | TURN over TLS (gets through most campus firewalls) |
+
+### If the camera or microphone still does not turn on
+| What you see | Most likely cause | Fix |
+| :--- | :--- | :--- |
+| "Video is not configured on this server" | The three `LIVEKIT_*` values are empty, or Kabmeet was not restarted | Fill `.env`, restart |
+| Camera, mic and screen share all refuse, no browser permission box | Page is on `http://`, or inside an iframe without `allow` | Use https; add `allow="camera; microphone; display-capture"` to the iframe |
+| Browser says permission denied | The person (or the browser) blocked camera access for the site | Click the lock icon in the address bar and allow camera and microphone |
+| Connects, but black tile or never connects, only on campus | UDP and unusual ports are blocked | Open the ports above; make sure TURN over TLS (5349) works |
+| Works for the host, not for others | Only hosts, moderators, lecturers and admins may publish; members must be approved by the host (raise hand) | Host approves the raised hand |
+| Screen share missing on a phone | Most mobile browsers do not support screen capture | Share from a laptop |
+
+More detail on ports, TURN and capacity is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) section 2.
+
+---
+
 ## Environment Variables
 
 ### Root App (`.env.example`)
@@ -254,6 +340,13 @@ For Nginx reverse-proxy SSL setup, UDP port ranges for LiveKit/coturn, and daily
 | :--- | :--- |
 | `APP_URL` | Public URL where the app is hosted |
 | `ADMIN_PASSCODE` | Optional passcode for claiming the first Admin user (leave empty for interactive claim) |
+| `LIVEKIT_URL` | The `wss://` address **browsers** use to reach LiveKit. Empty = video off. See [Live Video](#live-video-the-video-server-you-need-livekit) |
+| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | The key pair from `livekit-server generate-keys`; must match `infra/livekit/livekit.yaml` |
+| `LIVEKIT_API_URL` | Optional: address the Kabmeet **server** uses (for example `http://localhost:7880` when on the same machine) |
+| `EMBED_ORIGINS` | Sites allowed to show Kabmeet in an iframe. Default `https://ai.kab.ac.ug`; blank = no other site |
+| `COOKIE_SAMESITE` | Set `none` only if Kabmeet and the page that embeds it are on different domains (needs https) |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Optional phone alerts (Web Push). Make keys with `npx web-push generate-vapid-keys`. Without them the in-app bell still works |
+| `KABMEET_DATA_DIR` | Folder for the data file (default inside the project) |
 
 ### Full Monorepo (`kabmeet/.env.example`)
 | Variable | Default / Example | Purpose |
