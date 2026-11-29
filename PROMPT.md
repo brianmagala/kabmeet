@@ -105,7 +105,7 @@ Status words: `OPEN` > `IN PROGRESS` > `READY FOR REVIEW` > `VERIFIED` (or `REWO
 
 ## 7. Task queue and priority order (kept by the Master)
 
-**Order of work:** 17 > 1b > 4b > 10 > 15 > 6 > 11 > 12 > 2 > 3 (3 needs Brian). Task 17 is first because it is small, documentation only, and unblocks video (camera, microphone and screen share cannot work until IT sets up LiveKit). Reason: fix what hurts every user first (refresh, fonts), then polish video, then the feel of the site, then trustworthy data.
+**Order of work:** 1b > 4b > 10 > 15 > 6 > 11 > 12 > 2 > 3 (3 needs Brian). Task 17 is first because it is small, documentation only, and unblocks video (camera, microphone and screen share cannot work until IT sets up LiveKit). Reason: fix what hurts every user first (refresh, fonts), then polish video, then the feel of the site, then trustworthy data.
 
 | Task | Name | Status |
 |---|---|---|
@@ -332,7 +332,7 @@ Built by the Master on 2026-11-26. Typecheck, build and 33 of 33 tests pass; che
 3. The register limiter (10 per hour per address) makes big test runs fail with 429. Add `KABMEET_TEST=1` to relax it.
 4. In the 360 px room the reaction bar covers the first tile and the Mic/Cam buttons. Put it in Task 10.
 
-### Task 17: One-page IT checklist for the video server (`READY FOR REVIEW`)
+### Task 17: One-page IT checklist for the video server (`VERIFIED`)
 **Why:** camera, microphone and screen share do not work until a LiveKit video server is running and Kabmeet is pointed at it. Brian will hand this page to the university IT team as it is, so IT (system administrators, not developers) must be able to do the job from the page alone. Brian's decisions (do not argue with them): everything stays on the Kabmeet site, **no Google Meet or any other third-party meeting page**, students keep using their Google (@kab.ac.ug) accounts for the portal and that is a separate topic (not in this task).
 
 **Goal:** a checklist IT can read in five minutes, follow without asking us, and tick off, plus a command that tells them in plain words whether it worked.
@@ -607,3 +607,4 @@ Problems or things that look wrong elsewhere: moderation uses the global role; c
 Suggestions: add "how to run and test", "not in scope", "verify with" to each task, a known-issues section, and ask executors to name side fixes. (All adopted, see section 9.)
 Verify with: `npm test` and `npx tsc --noEmit && npx vite build`.
 Ready for review: yes
+- 2026-11-29: **Task 17 verified and merged by the Master** (PDF is one page, `check:video` fails clearly when unset, 145 tests pass).
