@@ -105,7 +105,7 @@ Status words: `OPEN` > `IN PROGRESS` > `READY FOR REVIEW` > `VERIFIED` (or `REWO
 
 ## 7. Task queue and priority order (kept by the Master)
 
-**Order of work:** 8 > 1b > 4b > 9 > 10 > 15 > 6 > 11 > 12 > 2 > 3 (3 needs Brian). Reason: fix what hurts every user first (refresh, fonts), then polish video, then the feel of the site, then trustworthy data.
+**Order of work:** 17 > 8 > 1b > 4b > 9 > 10 > 15 > 6 > 11 > 12 > 2 > 3 (3 needs Brian). Task 17 is first because it is small, documentation only, and unblocks video (camera, microphone and screen share cannot work until IT sets up LiveKit). Reason: fix what hurts every user first (refresh, fonts), then polish video, then the feel of the site, then trustworthy data.
 
 | Task | Name | Status |
 |---|---|---|
@@ -126,6 +126,7 @@ Status words: `OPEN` > `IN PROGRESS` > `READY FOR REVIEW` > `VERIFIED` (or `REWO
 | 14 | Engagement: badges, streaks, leaderboard, session analytics | `VERIFIED` (follow-ups 14b items 1 to 6 done 2026-11-28) |
 | 15 | Offline-first: queue chat sends, cached lists | `OPEN` |
 | 16 | Hackathon and IndabaX mode: schedule, teams, judges, certificates | `VERIFIED` (follow-ups 16b) |
+| 17 | One-page IT checklist for the video server, plus a self-check command | `OPEN` |
 
 ---
 
@@ -141,7 +142,7 @@ Done by an Executor, verified by the Master on 2026-11-25. See the report in sec
 5. **No LiveKit configured:** the Cam button should still show the person's own preview and say once "Video is not set up, so others cannot see you." (today it shows an error and refuses).
 6. **Hook hygiene:** `useRoomVideo` returns a new object each render, so `useCallback` lists containing `video` re-create every render. Memoize the returned object.
 7. **Data Saver, sender side:** when on, publish camera at most 360p and 15 fps.
-8. `docs/DEPLOYMENT.md`: add a section for putting LiveKit behind Nginx or Caddy with `wss://`, plus the ports that must be open.
+8. (Moved to Task 17: Nginx or Caddy with `wss://` and the ports, in the IT checklist.)
 **How to run and test:** `bun install`; run LiveKit (`infra/livekit/docker-compose.yml`, or `livekit-server --dev`); start the app with `LIVEKIT_URL=ws://127.0.0.1:7880 LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=secret npx tsx server.ts`; use two Chromium windows with `--use-fake-device-for-media-stream`.
 **Not in scope:** HLS broadcast mode, recording, captions.
 **Verify with:** `npm test`; `npx tsc --noEmit && npx vite build`; screenshots of 1, 5 and 14 participants and of a pinned screen share.
@@ -332,6 +333,31 @@ Built by the Master on 2026-11-26. Typecheck, build and 33 of 33 tests pass; che
 3. The register limiter (10 per hour per address) makes big test runs fail with 429. Add `KABMEET_TEST=1` to relax it.
 4. In the 360 px room the reaction bar covers the first tile and the Mic/Cam buttons. Put it in Task 10.
 
+### Task 17: One-page IT checklist for the video server (`OPEN`)
+**Why:** camera, microphone and screen share do not work until a LiveKit video server is running and Kabmeet is pointed at it. Brian will hand this page to the university IT team as it is, so IT (system administrators, not developers) must be able to do the job from the page alone. Brian's decisions (do not argue with them): everything stays on the Kabmeet site, **no Google Meet or any other third-party meeting page**, students keep using their Google (@kab.ac.ug) accounts for the portal and that is a separate topic (not in this task).
+
+**Goal:** a checklist IT can read in five minutes, follow without asking us, and tick off, plus a command that tells them in plain words whether it worked.
+
+**Deliverables**
+1. **`docs/IT-CHECKLIST.md`**, written to fit on **one printed A4 page** (small headings, tables, no long paragraphs). Plain language; explain every technical word once in a few words. Sections, in this order:
+   1. *What this is* (two sentences: a free video server called LiveKit that runs in the background; students never leave Kabmeet; without it camera, microphone and screen share cannot work).
+   2. *What we need from IT* (a tick-box list): a machine (Linux, Docker and Docker Compose, public IP, always on, about 2 CPU cores and 2 GB RAM for club-sized sessions, 4 cores for about 50 viewers); two DNS names (`video.<domain>` and `turn.<domain>`, may point at the same machine); a TLS certificate for both; the firewall ports below; who to contact.
+   3. *Ports to open* (table: port, protocol, use). Copy them from `docs/DEPLOYMENT.md` and `infra/livekit/livekit.yaml`; they must agree exactly.
+   4. *Install steps* (numbered, exact commands, copy-paste ready): generate keys (`docker run --rm livekit/livekit-server generate-keys`), edit `infra/livekit/livekit.yaml`, `docker compose -f infra/livekit/docker-compose.yml up -d`, put https in front of port 7880 (give a **Caddy** example of 5 lines and an **Nginx** example including the websocket upgrade headers).
+   5. *Three values to send back to Brian* (table with the exact `.env` names `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, an example of each, and "keep the secret private: send it in person or by a password manager, not in a group chat").
+   6. *How to test* (tick boxes with expected result): run the self-check command; open a session as host and turn the camera on; join from a phone on mobile data (not campus Wi-Fi); join from campus Wi-Fi.
+   7. *If it fails* (4 to 6 rows: symptom, likely cause, fix), reusing the table in the README section "Live Video: The Video Server You Need (LiveKit)".
+   8. *Sign-off* line: name, date, address used.
+2. **`docs/IT-CHECKLIST.pdf`**: the same page as a PDF, exactly **one A4 page**, readable at print size (body text at least 10 pt). Generate it with the Chromium that is already in the workspace (Playwright `page.pdf`) from an HTML render of the markdown, and **open the PDF and check the page count is 1** (for example with `pdfinfo` or a PDF reader) before you report. Do not add fonts from the internet; use a clean system sans-serif.
+3. **Self-check command `npm run check:video`** (`scripts/check-video.ts`, run through `tsx`). It reads `.env` (and the environment) and prints one plain-words line per check, `PASS` or `FAIL` with the fix: (a) all three `LIVEKIT_*` values are set; (b) `LIVEKIT_URL` starts with `wss://` (warn, not fail, for `ws://localhost` or `ws://127.0.0.1` in development); (c) the key is not the placeholder `REPLACE_API_KEY` and the secret is at least 32 characters; (d) the Kabmeet server can reach LiveKit (`LIVEKIT_API_URL`, or `LIVEKIT_URL` with `ws` turned into `http`) within 5 seconds; (e) a join token can be created. End with one line: `Video is ready` or `Video is NOT ready: N problem(s)`. Exit code 0 only when ready. It must never print the secret. Keep the network part in a small function so a test can use a fake.
+4. **Tests** in `tests/it-checklist.test.ts`, added to the `npm test` script: every port number in `infra/livekit/livekit.yaml` and in the DEPLOYMENT.md port table appears in the checklist; every `LIVEKIT_*` name in `.env.example` that the checklist mentions exists in `.env.example`; the checklist file is under 90 lines (one page guard); the check-video logic returns FAIL for empty values, a placeholder key and a short secret, and PASS for a good set (use a fake network function).
+5. **Links:** add the checklist to the README (in the Live Video section: "Hand `docs/IT-CHECKLIST.pdf` to IT") and to `docs/DEPLOYMENT.md` section 2. This task also **completes Task 1b item 8** (Nginx or Caddy with `wss://`, and the open ports); tick it off in your report and remove that item from 1b.
+
+**How to run and test:** `bun install`; `npx tsx scripts/check-video.ts` with `.env` empty (expect FAIL lines), then with `LIVEKIT_URL=ws://127.0.0.1:7880 LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=<32 characters>` and `livekit-server --dev` running if you can run it (expect PASS); `npm test`; `npx tsc --noEmit && npx vite build`; open `docs/IT-CHECKLIST.pdf` and confirm one page.
+**Not in scope:** actually installing LiveKit on a real server, changing any video code in `src/video` or `server/video.ts`, Google Meet or any other meeting service, Google sign-in, the rest of Task 1b.
+**Do not:** mention, compare or name any existing university e-learning platform; use emoji as icons; put real keys or secrets anywhere in the repository; invent port numbers or versions, copy them from the files above. If a number in the docs disagrees with the config files, fix the docs to match the config and say so in your report.
+**Verify with:** the commands above, plus a screenshot of the PDF page. Report any side fix by name.
+
 ### Task 8: Small fixes from the debug run (`OPEN`)
 1. Websocket: authenticate with a first message, not the URL query. Keep the old way working during the change, then remove it.
 2. Self-host Oswald, Poppins and JetBrains Mono (woff2 in `public/fonts`, `font-display: swap`) and remove the Google Fonts link. Keep real fallback stacks.
@@ -417,6 +443,7 @@ Broadcast mode for 150+ viewers (HLS for the audience), live captions (Whisper),
 
 ---
 - 2026-11-28: **Embedding and Tasks 14b and 13 done by the Master.** Embedding in `ai.kab.ac.ug/indabax`: `X-Frame-Options` replaced by CSP `frame-ancestors` (`EMBED_ORIGINS`), checked in a real iframe. 14b items 1 to 6 fixed. Task 13 built: bell, per-type switches, quiet hours, Web Push on top (needs VAPID keys). 107 tests pass; browser-checked at 1280 px and 390 px. Real phone delivery still to test on the real domain (13b item 2). Order of work is now 8 > 1b > 4b > 9 > 10 > 15 > 6 > 11 > 12 > 2 > 3.
+- 2026-11-29: Brian decided: all video stays on the Kabmeet site (no Google Meet, no page swap); students use Google accounts for the university portal, which is separate. The university must host LiveKit, so Task 17 (one-page IT checklist, PDF and `npm run check:video`) was added first in the order. README got a Live Video section.
 
 ## 10. Executor reports (executors write below this line)
 
