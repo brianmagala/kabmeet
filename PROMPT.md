@@ -126,7 +126,7 @@ Status words: `OPEN` > `IN PROGRESS` > `READY FOR REVIEW` > `VERIFIED` (or `REWO
 | 14 | Engagement: badges, streaks, leaderboard, session analytics | `VERIFIED` (follow-ups 14b items 1 to 6 done 2026-11-28) |
 | 15 | Offline-first: queue chat sends, cached lists | `OPEN` |
 | 16 | Hackathon and IndabaX mode: schedule, teams, judges, certificates | `VERIFIED` (follow-ups 16b) |
-| 17 | One-page IT checklist for the video server, plus a self-check command | `OPEN` |
+| 17 | One-page IT checklist for the video server, plus a self-check command | `READY FOR REVIEW` |
 
 ---
 
@@ -142,7 +142,6 @@ Done by an Executor, verified by the Master on 2026-11-25. See the report in sec
 5. **No LiveKit configured:** the Cam button should still show the person's own preview and say once "Video is not set up, so others cannot see you." (today it shows an error and refuses).
 6. **Hook hygiene:** `useRoomVideo` returns a new object each render, so `useCallback` lists containing `video` re-create every render. Memoize the returned object.
 7. **Data Saver, sender side:** when on, publish camera at most 360p and 15 fps.
-8. (Moved to Task 17: Nginx or Caddy with `wss://` and the ports, in the IT checklist.)
 **How to run and test:** `bun install`; run LiveKit (`infra/livekit/docker-compose.yml`, or `livekit-server --dev`); start the app with `LIVEKIT_URL=ws://127.0.0.1:7880 LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=secret npx tsx server.ts`; use two Chromium windows with `--use-fake-device-for-media-stream`.
 **Not in scope:** HLS broadcast mode, recording, captions.
 **Verify with:** `npm test`; `npx tsc --noEmit && npx vite build`; screenshots of 1, 5 and 14 participants and of a pinned screen share.
@@ -333,7 +332,7 @@ Built by the Master on 2026-11-26. Typecheck, build and 33 of 33 tests pass; che
 3. The register limiter (10 per hour per address) makes big test runs fail with 429. Add `KABMEET_TEST=1` to relax it.
 4. In the 360 px room the reaction bar covers the first tile and the Mic/Cam buttons. Put it in Task 10.
 
-### Task 17: One-page IT checklist for the video server (`OPEN`)
+### Task 17: One-page IT checklist for the video server (`READY FOR REVIEW`)
 **Why:** camera, microphone and screen share do not work until a LiveKit video server is running and Kabmeet is pointed at it. Brian will hand this page to the university IT team as it is, so IT (system administrators, not developers) must be able to do the job from the page alone. Brian's decisions (do not argue with them): everything stays on the Kabmeet site, **no Google Meet or any other third-party meeting page**, students keep using their Google (@kab.ac.ug) accounts for the portal and that is a separate topic (not in this task).
 
 **Goal:** a checklist IT can read in five minutes, follow without asking us, and tick off, plus a command that tells them in plain words whether it worked.
@@ -499,6 +498,36 @@ Suggestions:
 Verify with: <the exact commands>
 Ready for review: yes / no
 ```
+
+### Report: Task 17, 2026-11-29, Claude Sonnet 5.5 (Executor)
+Branch: task-17-it-checklist (cut from origin/main 06aceea; my local `main` was an old unrelated branch, so I did not use it)
+Side fixes outside the task (name them): none in product code. Also in PROMPT.md: removed item 8 from Task 1b (as the brief says). `bun install` was needed once because `web-push` was missing from node_modules (typecheck failed on it before that; not a code problem).
+Done:
+- `docs/IT-CHECKLIST.md`: 79 lines, the eight sections in the brief's order, plain words, every technical word explained once. No emoji, no third-party meeting service named.
+- `docs/IT-CHECKLIST.pdf`: built with Playwright Chromium from an HTML render of the markdown (`npx tsx scripts/build-it-checklist.ts`). Checked: `pdfinfo` says Pages: 1, A4 (594.96 x 841.92 pt); I looked at the rendered page. Body text 10 pt, tables 10 pt, code blocks 8.5 to 9 pt, Liberation Sans (system font, nothing from the internet). The build script refuses to write the PDF if it is not exactly one page, and stores a fingerprint of the markdown in the PDF so a test notices a stale PDF.
+- `npm run check:video` (`scripts/check-video.ts`): five checks as in the brief, one `PASS`/`FAIL`/`WARN` line each, ends with `Video is ready` or `Video is NOT ready: N problem(s)`, exit 0 only when ready, never prints the secret. Network parts (`reach`, `makeToken`) are a small replaceable object. Failures are translated to plain words (DNS, nothing listening, 5 second timeout, certificate).
+- `tests/it-checklist.test.ts` (19 tests, added to the `npm test` script): every port in `livekit.yaml` and in the DEPLOYMENT.md table is in the checklist; the image version in the checklist equals the one in `docker-compose.yml`; every `LIVEKIT_*` name exists in `.env.example`; under 90 lines; eight sections in order; PDF is one A4 page and built from the current markdown; check-video logic with a fake network (empty, placeholder key, placeholder secret, short secret, good set, ws:// rules, address choice, unreachable, token failure, secret never printed); one run of the real command with empty values (exit 1). I broke the checklist on purpose (changed 5349) and the port, DEPLOYMENT and stale-PDF tests failed, then restored it.
+- Links added: README Live Video section ("Hand `docs/IT-CHECKLIST.pdf` to IT", plus a self-check step), `docs/DEPLOYMENT.md` section 2.
+- Task 1b item 8 is done (Nginx and Caddy with `wss://`, and the ports); removed from 1b.
+- Last run: `npx tsc --noEmit && npx vite build && npm test`: all pass, 126 tests, 0 fail.
+Half-done (and exactly where I stopped):
+- Nothing cut.
+Could not run / not verified:
+- No real LiveKit: this workspace has no Docker daemon and no `livekit-server` binary. I ran `check:video` against a small local HTTP stub (all five PASS with a `ws://127.0.0.1` URL, exit 0) and against a closed port (FAIL, exit 1). It has not been run against real LiveKit or a real `wss://` address; the token step uses the same SDK as the server, so it should hold, but not proven.
+- The Caddy and Nginx examples and the install steps were not run on a real machine. Nginx and Caddy syntax was copied from the usual patterns, not tested.
+- The check only tests signalling from the Kabmeet server. It cannot test the video ports (UDP) or TURN; it says so in its output and the checklist's browser tests cover that.
+Problems or things that look wrong elsewhere:
+- The brief says "edit `infra/livekit/livekit.yaml`", but `infra/livekit/docker-compose.yml` also hard-codes the certificate folder `/etc/letsencrypt/live/turn.example.ac.ug`. If IT only edits the yaml, the TURN certificate mount points at a folder that does not exist. The checklist step 2 tells them to change both files. Master may want to make the compose file read the name from an environment variable.
+- The placeholder secret in `livekit.yaml` (`REPLACE_WITH_A_LONG_RANDOM_SECRET_AT_LEAST_32_CHARS`) is longer than 32 characters, so a length check alone would pass it. `check:video` also rejects any key or secret that starts with `REPLACE`.
+- Ports: README's firewall table lists 443 (proxy) and not 7880, DEPLOYMENT.md lists 7880 and not 443. Both are right for different layers, so the checklist lists both (443 for browsers, 7880 behind the proxy). I did not change the README or DEPLOYMENT tables. `docker-compose.yml` uses host networking, so 7880 is also reachable directly on the machine unless the firewall blocks it; the checklist does not say to block it. Master to decide.
+- `livekit.yaml` has no `redis`, so this setup is a single LiveKit node; fine for the capacity in the brief.
+- Port 7880 and image `v1.9.4` come from the config files; the CPU and RAM figures come from the brief and DEPLOYMENT.md. No number was invented.
+- The PDF builder needs Playwright, which is not a project dependency (it is large). It is found through NODE_PATH on machines that have it, and the script says so in its header. The committed PDF is what IT receives; rebuild only when the markdown changes (the test tells you).
+Suggestions:
+- Task 1b next, then Task 8 as in the order of work.
+- Before handing the PDF to IT, Brian should read it once for names: it uses `video.kab.ac.ug` as an example address and `<domain>` in the list of DNS names.
+Verify with: bun install && npx tsc --noEmit && npx vite build && npm test; npx tsx scripts/check-video.ts (expect FAIL lines with an empty .env); pdfinfo docs/IT-CHECKLIST.pdf (Pages: 1)
+Ready for review: yes
 
 ### Report: Task 16, 2026-11-26, Claude Sonnet 5.5 (Executor) | Master verdict: VERIFIED (2026-11-26)
 Branch: task-16-events (from main 333c7e6; pushed; main untouched)

@@ -254,6 +254,8 @@ Camera, microphone and screen sharing in Kabmeet run on **LiveKit**, a free, ope
 
 **Without LiveKit, Kabmeet still runs** (chat, hands, polls, Q&A, the workspace, events, badges), but camera, microphone and screen share all fail together with "Video is not configured on this server". Setting it up is what turns them on.
 
+**Hand [`docs/IT-CHECKLIST.pdf`](docs/IT-CHECKLIST.pdf) to IT.** It is a one-page checklist (source: [`docs/IT-CHECKLIST.md`](docs/IT-CHECKLIST.md)) that a system administrator can follow without help. After IT sends back the three values, run `npm run check:video`: it says in plain words whether video is ready.
+
 ### What it is, in plain words
 - A small program that runs on a machine that is always on and reachable from the internet.
 - It is invisible to students. They open Kabmeet; Kabmeet quietly asks LiveKit to carry the video.
@@ -308,7 +310,8 @@ Kabmeet and LiveKit can run on the same machine or on two. If the **site is show
    LIVEKIT_API_SECRET=<the secret from step 1>
    ```
    If Kabmeet and LiveKit share a machine, also set `LIVEKIT_API_URL=http://localhost:7880` so the server talks to LiveKit directly.
-6. **Test**: open a session as a host, turn the camera on, then join from a phone on mobile data (not campus Wi-Fi). Test from campus Wi-Fi too.
+6. **Self-check**: run `npm run check:video` on the Kabmeet machine. It prints `PASS` or `FAIL` with the fix for each step and ends with `Video is ready` or `Video is NOT ready`.
+7. **Test in a browser**: open a session as a host, turn the camera on, then join from a phone on mobile data (not campus Wi-Fi). Test from campus Wi-Fi too.
 
 ### Firewall ports to open on the LiveKit machine
 | Port | Protocol | Use |
