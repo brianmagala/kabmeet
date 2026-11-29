@@ -10,19 +10,25 @@ import type {
   WaitingGuest,
 } from '../types/kabmeet';
 import { useKabmeet } from '../context/KabmeetContext';
+import { MAX_FLOATING, allowBurst } from '../shared/reactions';
 
 export interface FloatingHeart {
   id: string;
   emoji: string;
   leftPercent: number;
   userName?: string;
+  /** A drawn sticker instead of an emoji. */
+  sticker?: { id: string; label: string };
 }
 
 /** `monitor: true` is for the Host Panel: it joins to moderate, so it never counts as a viewer or earns engagement. */
 export function useSessionRealtime(sessionId: string, options: { monitor?: boolean } = {}) {
   const monitor = Boolean(options.monitor);
   // Sign-in travels as the httpOnly cookie on the websocket handshake; `signedIn` only tells us to reconnect when it changes.
-  const { signedIn, pushToast } = useKabmeet();
+  const { signedIn, pushToast, dataSaver } = useKabmeet();
+  const dataSaverRef = useRef(dataSaver);
+  dataSaverRef.current = dataSaver;
+  const burstStamps = useRef<number[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const [connected, setConnected] = useState(false);
   const [accessDenied, setAccessDenied] = useState<string | null>(null);
@@ -85,6 +91,15 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
               if (prev.messages.some((m) => m.id === incoming.id)) return prev;
               return { ...prev, messages: [...prev.messages, incoming] };
             });
+            // A sticker also floats up like a reaction (decorative, so not when Data Saver is on).
+            if (incoming.stickerId && !dataSaverRef.current) {
+              const floatId = `stk-${incoming.id}`;
+              setHearts((prev) => [
+                ...prev.slice(-(MAX_FLOATING - 1)),
+                { id: floatId, emoji: '', leftPercent: 40 + Math.floor(Math.random() * 40), userName: incoming.userName, sticker: { id: incoming.stickerId!, label: incoming.text } },
+              ]);
+              window.setTimeout(() => setHearts((prev) => prev.filter((h) => h.id !== floatId)), 2300);
+            }
             break;
           }
           case 'chat:upvoted': {
@@ -147,7 +162,7 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
             const userName = typeof payload.userName === 'string' ? payload.userName : undefined;
             setHearts((prev) => {
               if (prev.some((h) => h.id === heartId)) return prev;
-              return [...prev.slice(-18), { id: heartId, emoji, leftPercent, userName }];
+              return [...prev.slice(-(MAX_FLOATING - 1)), { id: heartId, emoji, leftPercent, userName }];
             });
             window.setTimeout(() => {
               setHearts((prev) => prev.filter((h) => h.id !== heartId));
@@ -256,6 +271,8 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
 
   const triggerReaction = useCallback(
     (emoji: string, options?: { leftPercent?: number; userName?: string; broadcast?: boolean }) => {
+      // Same limit as the server (about 5 a second), so a held-down button cannot flood the screen.
+      if (!allowBurst(burstStamps.current, Date.now())) return;
       const heartId = `rxn-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const leftPercent =
         typeof options?.leftPercent === 'number' && Number.isFinite(options.leftPercent)
@@ -263,7 +280,7 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
           : 54 + Math.floor(Math.random() * 36);
 
       setHearts((prev) => [
-        ...prev.slice(-18),
+        ...prev.slice(-(MAX_FLOATING - 1)),
         { id: heartId, emoji, leftPercent, userName: options?.userName },
       ]);
       window.setTimeout(() => {

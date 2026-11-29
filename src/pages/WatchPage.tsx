@@ -27,16 +27,11 @@ import {
   ReactionBar,
   useDoubleTapLike,
 } from '../components/EmojiReactions';
+import { Emoji } from '../components/Emoji';
+import { MOMENTS } from '../lib/microcopy';
+import { STICKERS, getSticker, stickerUrl } from '../shared/stickers';
 import type { Community, KabSession, UserRole } from '../types/kabmeet';
 
-const STICKERS = [
-  { id: 'kab-heart', emoji: '❤️', label: 'Love it' },
-  { id: 'kab-fire', emoji: '🔥', label: 'Sharp demo' },
-  { id: 'indaba-clap', emoji: '👏', label: 'Great point!' },
-  { id: 'kab-rocket', emoji: '🚀', label: 'Next level' },
-  { id: 'kab-celebrate', emoji: '🙌', label: 'IndabaX!' },
-  { id: 'kab-wow', emoji: '😮', label: 'Mind blown' },
-] as const;
 
 function roleBadgeStyle(role: UserRole): string {
   switch (role) {
@@ -200,13 +195,13 @@ export function WatchPage() {
     setChatInput('');
   };
 
-  const handleSendSticker = (stickerId: string, label: string) => {
+  const handleSendSticker = (stickerId: string) => {
     if (!canParticipate) {
       pushToast('Sign in to send stickers.', 'info');
       navigate('auth');
       return;
     }
-    emit('chat:send', { text: label, stickerId });
+    emit('chat:send', { stickerId });
     setStickerTrayOpen(false);
   };
 
@@ -580,7 +575,7 @@ export function WatchPage() {
                 <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
                   {displayedMessages.length === 0 ? (
                     <p className="py-10 text-center text-xs text-muted">
-                      No chat messages yet. Say hello to the community!
+                      Be the first to say hello <Emoji symbol="👋" label="Waving hand" />
                     </p>
                   ) : (
                     displayedMessages.map((msg) => (
@@ -635,13 +630,15 @@ export function WatchPage() {
                           </div>
                         </div>
 
-                        {msg.stickerId ? (
-                          <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-sun-yellow px-2.5 py-1 text-xs font-semibold text-night-forest">
-                            <span>
-                              {STICKERS.find((s) => s.id === msg.stickerId)?.emoji ?? '✨'}
-                            </span>
-                            <span>{msg.text}</span>
-                          </div>
+                        {msg.stickerId && getSticker(msg.stickerId) ? (
+                          <img
+                            src={stickerUrl(msg.stickerId)}
+                            alt={`Sticker: ${msg.text}`}
+                            width={96}
+                            height={96}
+                            loading="lazy"
+                            className="mt-1.5 h-24 w-24"
+                          />
                         ) : (
                           <p className="mt-1 leading-relaxed text-foreground/90">{msg.text}</p>
                         )}
@@ -652,16 +649,17 @@ export function WatchPage() {
 
                 {/* Sticker Tray */}
                 {stickerTrayOpen && (
-                  <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-background p-2">
+                  <div role="group" aria-label="Stickers" className="mt-2 grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-background p-2 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4">
                     {STICKERS.map((st) => (
                       <button
                         key={st.id}
                         type="button"
-                        onClick={() => handleSendSticker(st.id, st.label)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-sun-yellow px-2.5 py-1.5 text-xs font-semibold text-night-forest hover:brightness-95"
+                        onClick={() => handleSendSticker(st.id)}
+                        title={st.label}
+                        aria-label={`Send sticker: ${st.label}`}
+                        className="rounded-xl p-0.5 transition-transform duration-150 active:scale-95 [@media(hover:hover)]:hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-kab-blue"
                       >
-                        <span aria-hidden="true">{st.emoji}</span>
-                        <span>{st.label}</span>
+                        <img src={stickerUrl(st.id)} alt="" width={72} height={72} loading="lazy" className="mx-auto h-[72px] w-[72px]" />
                       </button>
                     ))}
                   </div>
@@ -845,6 +843,7 @@ export function WatchPage() {
                                     return;
                                   }
                                   emit('poll:vote', { pollId: poll.id, optionId: opt.id });
+                                  pushToast(`${MOMENTS.voteCounted} ✅`, 'success');
                                 }}
                                 className={`relative w-full overflow-hidden rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
                                   voted

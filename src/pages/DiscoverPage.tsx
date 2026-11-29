@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Emoji } from '../components/Emoji';
+import { friendlyName, greetingFor, nextSessionLine } from '../lib/microcopy';
 import { Play, Plus, Radio, X } from 'lucide-react';
 import { useKabmeet } from '../context/KabmeetContext';
 import { HomeSearchBar } from '../components/HomeSearchBar';
@@ -183,6 +185,14 @@ export function DiscoverPage() {
             <p className="text-xs font-medium uppercase tracking-[0.14em] text-sun-yellow">
               Kabale University · ai.kab.ac.ug/indabax
             </p>
+            {user && (() => {
+              const g = greetingFor(new Date(), friendlyName(user));
+              return (
+                <p className="mt-2 text-sm font-medium text-mist">
+                  {g.text} <Emoji symbol={g.emoji} label={g.emojiLabel} />
+                </p>
+              );
+            })()}
             <h1 className="mt-2 font-display text-3xl font-bold uppercase tracking-wide text-white sm:text-4xl">
               Live sessions, rooms, and classes in one place.
             </h1>
@@ -331,12 +341,23 @@ export function DiscoverPage() {
         ) : sessions.length === 0 ? (
           <div className="rounded-xl border border-border bg-surface p-10 text-center">
             <Radio className="mx-auto h-8 w-8 text-muted" strokeWidth={2} aria-hidden="true" />
-            <h2 className="mt-3 font-display text-xl font-semibold uppercase">
-              No sessions match your filter
-            </h2>
-            <p className="mt-1 text-sm text-muted">
-              Try clearing your search or checking another Kabale University community.
-            </p>
+            {selectedStatus === 'LIVE' && !query.trim() && !selectedCommunity ? (
+              <>
+                <h2 className="mt-3 font-display text-xl font-semibold uppercase">
+                  Quiet on campus right now <Emoji symbol="☕" label="Coffee" />
+                </h2>
+                <p className="mt-1 text-sm text-muted">{nextSessionLine(catalogSessions, new Date())}</p>
+              </>
+            ) : (
+              <>
+                <h2 className="mt-3 font-display text-xl font-semibold uppercase">
+                  No sessions match your filter
+                </h2>
+                <p className="mt-1 text-sm text-muted">
+                  Try clearing your search or checking another Kabale University community.
+                </p>
+              </>
+            )}
             <button
               type="button"
               onClick={() => {
