@@ -618,7 +618,7 @@ async function startServer() {
         return;
       }
       const post = {
-        id: `post-${Date.now()}`,
+        id: `post-${randomUUID()}`,
         communitySlug: slug,
         authorName: req.authUser!.fullName,
         authorRole: req.authUser!.role,
@@ -738,7 +738,7 @@ async function startServer() {
       };
 
       const created = {
-        id: `sess-${Date.now()}`,
+        id: `sess-${randomUUID()}`,
         title: parsed.data.title,
         description: parsed.data.description,
         communitySlug: community.slug,
@@ -927,7 +927,7 @@ async function startServer() {
       }
       const community = store.state.communities.find((c) => c.slug === parsed.data.communitySlug);
       const created = {
-        id: `class-${Date.now()}`,
+        id: `class-${randomUUID()}`,
         title: `${parsed.data.courseCode} — ${parsed.data.title}`,
         description: parsed.data.description,
         communitySlug: community?.slug ?? 'kab-ai',
@@ -987,7 +987,7 @@ async function startServer() {
     let rec = store.state.attendance.find((a) => a.classId === id && a.userId === user.id);
     if (!rec) {
       rec = {
-        id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        id: `att-${randomUUID()}`,
         classId: id,
         userId: user.id,
         universityId: user.universityId ?? 'N/A',
@@ -1241,7 +1241,7 @@ async function startServer() {
     }
     const sess = store.state.sessions.find((s) => s.id === parsed.data.sessionId);
     const report = {
-      id: `rep-${Date.now()}`,
+      id: `rep-${randomUUID()}`,
       sessionId: parsed.data.sessionId,
       sessionTitle: sess?.title ?? 'Session',
       reporterName: req.authUser!.fullName,
@@ -1282,7 +1282,7 @@ async function startServer() {
     const previousRole = target.role;
     target.role = parsed.data.role;
     store.state.roleAuditLog.unshift({
-      id: `audit-${Date.now()}`,
+      id: `audit-${randomUUID()}`,
       targetName: target.fullName,
       actorName: req.authUser!.fullName,
       previousRole,
@@ -1304,7 +1304,7 @@ async function startServer() {
       return;
     }
     const created = {
-      id: `com-${Date.now()}`,
+      id: `com-${randomUUID()}`,
       slug: parsed.data.slug,
       name: parsed.data.name,
       description: parsed.data.description,

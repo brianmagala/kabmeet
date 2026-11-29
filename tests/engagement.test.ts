@@ -84,7 +84,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Open a websocket to a session and collect what the server sends. */
 function connect(sessionId: string, token: string, monitor = false) {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?sessionId=${sessionId}&token=${token}${monitor ? '&monitor=1' : ''}`);
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?sessionId=${sessionId}${monitor ? '&monitor=1' : ''}`);
+  ws.on('open', () => ws.send(JSON.stringify({ event: 'auth', payload: { token } })));
   const events: Array<{ event: string; payload: any }> = [];
   ws.on('message', (raw) => events.push(JSON.parse(raw.toString())));
   const ready = new Promise<void>((resolve, reject) => {
