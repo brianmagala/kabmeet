@@ -98,7 +98,8 @@ class RoomSocket {
   private readonly ws: WebSocket;
 
   constructor(base: string, sessionId: string, token: string) {
-    this.ws = new WebSocket(`${base.replace('http', 'ws')}/ws?sessionId=${sessionId}&token=${token}`);
+    this.ws = new WebSocket(`${base.replace('http', 'ws')}/ws?sessionId=${sessionId}`);
+    this.ws.on('open', () => this.ws.send(JSON.stringify({ event: 'auth', payload: { token } })));
     this.ws.on('message', (data) => {
       const msg = JSON.parse(data.toString());
       if (msg.event === 'session:init') this.clientId = msg.payload.clientId;

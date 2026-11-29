@@ -20,6 +20,8 @@ import {
   VideoOff,
   VolumeX,
 } from 'lucide-react';
+import { Emoji } from '../components/Emoji';
+import { MOMENTS } from '../lib/microcopy';
 import { useKabmeet } from '../context/KabmeetContext';
 import { useSessionRealtime } from '../hooks/useSessionRealtime';
 import { WorkspacePanel } from '../components/WorkspacePanel';
@@ -69,6 +71,7 @@ export function RoomPage() {
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const slideInputRef = useRef<HTMLInputElement | null>(null);
+  const registerToastShown = useRef(false);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const audioStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
@@ -124,7 +127,14 @@ export function RoomPage() {
   useEffect(() => {
     if (!session?.isPrivateClass || !user) return;
     const ping = () => {
-      apiFetch(`/api/classes/${session.id}/attendance/ping`, { method: 'POST' }).catch(() => {});
+      apiFetch(`/api/classes/${session.id}/attendance/ping`, { method: 'POST' })
+        .then(() => {
+          if (!registerToastShown.current) {
+            registerToastShown.current = true;
+            pushToast(`${MOMENTS.attendanceMarked} 🎓`, 'success');
+          }
+        })
+        .catch(() => {});
     };
     ping();
     const id = window.setInterval(ping, 15_000);
@@ -605,7 +615,7 @@ export function RoomPage() {
         <div className="rounded-xl border border-border bg-surface p-8">
           <h1 className="font-display text-2xl font-bold uppercase">Session ended</h1>
           <p className="mt-2 text-sm text-muted">
-            The host ended this room for everyone. You can still view the replay and workspace notes.
+            {MOMENTS.sessionEnded} <Emoji symbol="👏" label="Clapping hands" /> The host ended this room for everyone. Replay and notes are ready.
           </p>
           <button
             type="button"

@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { isSameOrigin, sessionTokenFromCookies } from './session-cookie';
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { hashToken, isStaffOrHost } from './auth';
+import { allowBurst, isAllowedReaction } from '../src/shared/reactions';
+import { getSticker } from '../src/shared/stickers';
 import { notifyAward, notifyHandApproved, setNotificationListener } from './notifications';
 import {
   presenceEnter,
@@ -29,6 +32,8 @@ interface ClientMeta {
   sessionId: string;
   user: StoredUser | null;
   lastChatAt: number;
+  /** Times of this person's recent reactions and stickers, for the per-second limit. */
+  bursts: number[];
   /** Who engagement is counting this connection for (null = visitor). Kept in step with `user`. */
   presenceUserId: string | null;
   /** The Host Panel watches the room to moderate it. That is not the same as attending. */
@@ -183,6 +188,9 @@ export function broadcastToSession(sessionId: string, event: string, payload: un
   }
 }
 
+/** How long a socket for a private session may wait for its sign-in message. */
+const AUTH_WAIT_MS = 5000;
+
 function resolveUserFromToken(token: string | null): StoredUser | null {
   if (!token) return null;
   const tokenHash = hashToken(token);
@@ -230,28 +238,62 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
   wss.on('connection', (ws, req) => {
     const reqUrl = new URL(req.url ?? '/ws', 'http://localhost');
     const sessionId = reqUrl.searchParams.get('sessionId') ?? '';
-    // Sign-in comes from the ?token= query (old way, removed in Task 8) or the httpOnly session cookie.
-    // A cookie is sent by the browser for any page, so a cookie sign-in is only accepted from our own origin
-    // (otherwise another site could open a socket as the signed-in person).
-    const queryToken = reqUrl.searchParams.get('token');
-    const cookieToken = queryToken ? null : sessionTokenFromCookies(req.headers);
+    // Sign-in: the httpOnly session cookie (our own origin only; otherwise another site could open a socket as the
+    // signed-in person), or a first message {event:'auth', payload:{token}} for clients without the cookie.
+    // The token is never accepted in the URL, so it cannot end up in server, proxy or browser logs.
     const originOk = isSameOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host']);
-    const user = resolveUserFromToken(queryToken ?? (originOk ? cookieToken : null));
+    const cookieUser = originOk ? resolveUserFromToken(sessionTokenFromCookies(req.headers)) : null;
     const monitor = reqUrl.searchParams.get('monitor') === '1';
 
-    if (!sessionId || !canUserAccessSession(sessionId, user)) {
+    const sessionExists = store.state.sessions.some((s) => s.id === sessionId);
+    if (!sessionId || !sessionExists) {
       sendError(ws, 'You do not have permission to enter this session.');
       ws.close(1008, 'Unauthorized');
       return;
     }
 
-    const clientId = `cl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    if (!canUserAccessSession(sessionId, cookieUser)) {
+      if (cookieUser) {
+        sendError(ws, 'You do not have permission to enter this session.');
+        ws.close(1008, 'Unauthorized');
+        return;
+      }
+      // A private class needs to know who this is first. Wait a few seconds for the auth message.
+      const giveUp = setTimeout(() => {
+        sendError(ws, 'Please sign in to enter this session.');
+        ws.close(1008, 'Unauthorized');
+      }, AUTH_WAIT_MS);
+      ws.once('message', (raw) => {
+        clearTimeout(giveUp);
+        let who: StoredUser | null = null;
+        try {
+          const first = JSON.parse(raw.toString()) as { event?: string; payload?: { token?: unknown } };
+          if (first.event === 'auth') who = resolveUserFromToken(typeof first.payload?.token === 'string' ? first.payload.token : null);
+        } catch {
+          /* falls through to refusal */
+        }
+        if (!who || !canUserAccessSession(sessionId, who)) {
+          sendError(ws, 'You do not have permission to enter this session.');
+          ws.close(1008, 'Unauthorized');
+          return;
+        }
+        admit(who, true);
+      });
+      ws.on('close', () => clearTimeout(giveUp));
+      return;
+    }
+
+    admit(cookieUser, false);
+
+    function admit(user: StoredUser | null, announceAuth: boolean) {
+    const clientId = `cl-${randomUUID()}`;
     const meta: ClientMeta = {
       ws,
       clientId,
       sessionId,
       user,
       lastChatAt: 0,
+      bursts: [],
       presenceUserId: monitor ? null : (user?.id ?? null),
       monitor,
     };
@@ -284,6 +326,8 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       }),
     );
 
+    if (announceAuth) ws.send(JSON.stringify({ event: 'auth:ok', payload: { userId: user?.id ?? null } }));
+
     broadcastToSession(sessionId, 'presence:update', {
       viewerCount: getLiveViewerCount(sessionId),
       peakViewers: mod.peakViewers,
@@ -302,9 +346,10 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       const actor = meta.user;
       const role: UserRole = actor?.role ?? 'VISITOR';
 
-      if (event === 'auth:refresh') {
+      if (event === 'auth' || event === 'auth:refresh') {
         meta.user = resolveUserFromToken(typeof payload.token === 'string' ? payload.token : null);
         switchPresenceUser(meta);
+        ws.send(JSON.stringify({ event: 'auth:ok', payload: { userId: meta.user?.id ?? null } }));
         return;
       }
 
@@ -332,7 +377,17 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           return;
         }
         let text = String(payload.text ?? '').trim().slice(0, 400);
-        const stickerId = typeof payload.stickerId === 'string' ? payload.stickerId : undefined;
+        let stickerId: string | undefined;
+        if (payload.stickerId !== undefined) {
+          const sticker = getSticker(payload.stickerId);
+          if (!sticker) {
+            sendError(ws, 'That sticker is not available.');
+            return;
+          }
+          if (!allowBurst(meta.bursts, now)) return; // same limit as reactions
+          stickerId = sticker.id;
+          text = sticker.label; // the server decides the words, never the client
+        }
         if (!text && !stickerId) return;
 
         for (const word of currentMod.blockedWords) {
@@ -345,7 +400,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         meta.lastChatAt = now;
         const displayName = actor.nickname?.trim() || actor.fullName;
         const msg = {
-          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: `msg-${randomUUID()}`,
           sessionId,
           userId: actor.id,
           userName: displayName,
@@ -376,9 +431,14 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       }
 
       if (event === 'reaction:heart') {
-        const ALLOWED_REACTIONS = new Set(['❤️', '🔥', '👏', '🙌', '😂', '😮', '🚀', '💯']);
         const rawEmoji = typeof payload.emoji === 'string' ? payload.emoji.trim() : '❤️';
-        const emoji = ALLOWED_REACTIONS.has(rawEmoji) ? rawEmoji : '❤️';
+        if (!isAllowedReaction(rawEmoji)) {
+          sendError(ws, 'That reaction is not available.');
+          return;
+        }
+        // About 5 per second per person. Extra ones are dropped quietly so a held-down button does not spam errors.
+        if (!allowBurst(meta.bursts, Date.now())) return;
+        const emoji = rawEmoji;
         const rawLeft =
           typeof payload.leftPercent === 'number' && Number.isFinite(payload.leftPercent)
             ? Math.max(8, Math.min(92, Math.round(payload.leftPercent)))
@@ -386,7 +446,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         const burstId =
           typeof payload.id === 'string' && /^[a-zA-Z0-9_-]{4,48}$/.test(payload.id)
             ? payload.id
-            : `rxn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            : `rxn-${randomUUID()}`;
         recordReaction(sessionId);
         broadcastToSession(sessionId, 'reaction:heart', {
           id: burstId,
@@ -454,7 +514,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         const text = String(payload.text ?? '').trim().slice(0, 320);
         if (!text) return;
         const q = {
-          id: `qa-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          id: `qa-${randomUUID()}`,
           sessionId,
           authorId: actor.id,
           authorName: actor.nickname?.trim() || actor.fullName,
@@ -515,10 +575,10 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           .map((o) => String(o).trim().slice(0, 80))
           .filter(Boolean)
           .slice(0, 5)
-          .map((label, idx) => ({ id: `opt-${Date.now()}-${idx}`, label, voterIds: [] }));
+          .map((label, idx) => ({ id: `opt-${randomUUID()}`, label, voterIds: [] }));
         if (!question || options.length < 2) return;
         const poll = {
-          id: `poll-${Date.now()}`,
+          id: `poll-${randomUUID()}`,
           sessionId,
           question,
           options,
@@ -785,7 +845,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         if (!title) return;
         const wsState = store.getWorkspace(sessionId);
         wsState.tasks.push({
-          id: `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          id: `tsk-${randomUUID()}`,
           title,
           assignee: actor.fullName,
           done: false,
@@ -822,7 +882,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         if (!text) return;
         if (!store.state.captions[sessionId]) store.state.captions[sessionId] = [];
         const line = {
-          id: `cap-${Date.now()}`,
+          id: `cap-${randomUUID()}`,
           speakerName: actor.nickname?.trim() || actor.fullName,
           text,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
@@ -858,5 +918,6 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         });
       }
     });
+    }
   });
 }
