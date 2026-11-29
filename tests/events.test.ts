@@ -96,7 +96,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Stay connected to a public session long enough to count as having attended it. */
 async function attend(sessionId: string, token: string) {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?sessionId=${sessionId}&token=${token}`);
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?sessionId=${sessionId}`);
+  ws.on('open', () => ws.send(JSON.stringify({ event: 'auth', payload: { token } })));
   await new Promise<void>((resolve, reject) => {
     ws.on('open', () => resolve());
     ws.on('error', reject);

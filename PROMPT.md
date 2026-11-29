@@ -105,7 +105,7 @@ Status words: `OPEN` > `IN PROGRESS` > `READY FOR REVIEW` > `VERIFIED` (or `REWO
 
 ## 7. Task queue and priority order (kept by the Master)
 
-**Order of work:** 17 > 8 > 1b > 4b > 10 > 15 > 6 > 11 > 12 > 2 > 3 (3 needs Brian). Task 17 is first because it is small, documentation only, and unblocks video (camera, microphone and screen share cannot work until IT sets up LiveKit). Reason: fix what hurts every user first (refresh, fonts), then polish video, then the feel of the site, then trustworthy data.
+**Order of work:** 17 > 1b > 4b > 10 > 15 > 6 > 11 > 12 > 2 > 3 (3 needs Brian). Task 17 is first because it is small, documentation only, and unblocks video (camera, microphone and screen share cannot work until IT sets up LiveKit). Reason: fix what hurts every user first (refresh, fonts), then polish video, then the feel of the site, then trustworthy data.
 
 | Task | Name | Status |
 |---|---|---|
@@ -117,7 +117,7 @@ Status words: `OPEN` > `IN PROGRESS` > `READY FOR REVIEW` > `VERIFIED` (or `REWO
 | 5 | Tests for the rules that matter | `VERIFIED` (extend with every task) |
 | 6 | Attendance you can trust | `OPEN` |
 | 7 | Real URLs and staying signed in | `VERIFIED` (merged with Tasks 14 and 16; follow-ups 7b) |
-| 8 | Small fixes from the debug run | `OPEN` |
+| 8 | Small fixes from the debug run | `VERIFIED` (built and tested by the Master) |
 | 9 | Campus emoji pack, stickers and microcopy | `VERIFIED` (built and tested by the Master; follow-ups 9b) |
 | 10 | A site that feels alive: hover and motion polish | `OPEN` |
 | 11 | Recordings and replays (LiveKit Egress) | `OPEN` |
@@ -358,7 +358,19 @@ Built by the Master on 2026-11-26. Typecheck, build and 33 of 33 tests pass; che
 **Do not:** mention, compare or name any existing university e-learning platform; use emoji as icons; put real keys or secrets anywhere in the repository; invent port numbers or versions, copy them from the files above. If a number in the docs disagrees with the config files, fix the docs to match the config and say so in your report.
 **Verify with:** the commands above, plus a screenshot of the PDF page. Report any side fix by name.
 
-### Task 8: Small fixes from the debug run (`OPEN`)
+### Task 8: Small fixes from the debug run (`VERIFIED`)
+Built by the Master on 2026-11-29 (branch `task-8-small-fixes`). Typecheck, build and 126 tests pass; checked in a browser with Google Fonts blocked.
+
+**What changed**
+1. **Websocket sign-in.** The token is no longer accepted in the address. A signed-in browser is recognised from its httpOnly cookie (same origin only, as before). Any other client connects, then sends `{event:'auth', payload:{token}}` as its first message and gets `auth:ok`. A **private class** socket waits up to 5 seconds for that message (`AUTH_WAIT_MS` in `server/ws.ts`), then is admitted or closed with code 1008. `auth:refresh` still works as an alias. Test helpers in `tests/*.test.ts` now use the first message; 4 new tests in `tests/reactions.test.ts`.
+2. **Fonts.** Oswald (500, 600, 700), Poppins (400, 500, 600, 700) and JetBrains Mono (400, 500), latin subset, are in `public/fonts` (about 118 KB, copied from the `@fontsource` dev dependencies), declared in `src/index.css` with `font-display: swap`; the Google Fonts links are gone and the two most used files are preloaded. Fallback stacks are real (`"Arial Narrow", Impact`, `system-ui`, `ui-monospace`). With Google blocked, zero requests go to Google and headings use Oswald.
+3. **IDs.** Every `Date.now()`-based id in `server.ts`, `server/ws.ts` and `server/notifications.ts` (post, session, class, attendance, report, audit, community, client, message, reaction, Q&A, poll, option, caption, task, notification) is now `prefix-<randomUUID()>`. Two items created in the same millisecond used to get the same id. A test checks the UUID form.
+
+**Follow-ups (Task 8b)**
+1. Latin subset only. If the club needs characters outside it (for example Amharic or Arabic names), add the other `@fontsource` subsets.
+2. Found while testing, goes to Task 6: enrolment in a private class is matched by **university id or email typed at sign-up with no verification**. Duplicates are refused, so only an id nobody has registered yet can be claimed, but whoever registers first with an enrolled id gets into that class and its attendance. Verify ids (for example against a roster upload) before attendance counts for credit.
+3. The first-message sign-in means a visitor socket exists briefly before `auth:ok`. Clients should wait for `auth:ok` before sending anything that needs sign-in (messages sent in order right after `auth` are fine).
+
 1. Websocket: authenticate with a first message, not the URL query. Keep the old way working during the change, then remove it.
 2. Self-host Oswald, Poppins and JetBrains Mono (woff2 in `public/fonts`, `font-display: swap`) and remove the Google Fonts link. Keep real fallback stacks.
 3. Class, session, audit and message IDs: use `randomUUID()`.
@@ -464,6 +476,7 @@ Broadcast mode for 150+ viewers (HLS for the audience), live captions (Whisper),
 - 2026-11-28: **Embedding and Tasks 14b and 13 done by the Master.** Embedding in `ai.kab.ac.ug/indabax`: `X-Frame-Options` replaced by CSP `frame-ancestors` (`EMBED_ORIGINS`), checked in a real iframe. 14b items 1 to 6 fixed. Task 13 built: bell, per-type switches, quiet hours, Web Push on top (needs VAPID keys). 107 tests pass; browser-checked at 1280 px and 390 px. Real phone delivery still to test on the real domain (13b item 2). Order of work is now 8 > 1b > 4b > 9 > 10 > 15 > 6 > 11 > 12 > 2 > 3.
 - 2026-11-29: Brian decided: all video stays on the Kabmeet site (no Google Meet, no page swap); students use Google accounts for the university portal, which is separate. The university must host LiveKit, so Task 17 (one-page IT checklist, PDF and `npm run check:video`) was added first in the order. README got a Live Video section.
 - 2026-11-29: **Task 9 done by the Master** (reactions, stickers, friendly lines). See the Task 9 section for what differs from the spec.
+- 2026-11-29: **Task 8 done by the Master** (websocket first-message sign-in, self-hosted fonts, UUID ids). Flagged for Task 6: private class enrolment trusts an unverified university id.
 
 ## 10. Executor reports (executors write below this line)
 

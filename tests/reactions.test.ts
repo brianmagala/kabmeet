@@ -96,10 +96,12 @@ const PORT = 4100 + Math.floor(Math.random() * 300);
 const BASE = `http://127.0.0.1:${PORT}`;
 let server: ChildProcess;
 let dataDir: string;
+let setupCode = '';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function connect(sessionId: string, token: string) {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?sessionId=${sessionId}&token=${token}`);
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?sessionId=${sessionId}`);
+  ws.on('open', () => ws.send(JSON.stringify({ event: 'auth', payload: { token } })));
   const events: Array<{ event: string; payload: any }> = [];
   ws.on('message', (raw) => events.push(JSON.parse(raw.toString())));
   const ready = new Promise<void>((resolve, reject) => {
@@ -119,6 +121,8 @@ before(async () => {
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('server did not start in 30 s')), 30_000);
     server.stdout!.on('data', (chunk: Buffer) => {
+      const code = chunk.toString().match(/setup code: ([a-f0-9]+)/i);
+      if (code) setupCode = code[1];
       if (/setup code|running/i.test(chunk.toString())) {
         clearTimeout(timer);
         resolve();
@@ -198,5 +202,113 @@ describe('reactions and stickers on the real server', () => {
     assert.ok(!a.events.some((e) => e.event === 'chat:message'), 'an unknown sticker must not be posted');
     assert.ok(JSON.stringify(a.events).includes('not available'));
     a.ws.close();
+  });
+});
+
+describe('websocket sign-in by first message (Task 8)', () => {
+  const rawSocket = (query: string) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?${query}`);
+    const events: Array<{ event: string; payload: any }> = [];
+    let closed: number | null = null;
+    ws.on('message', (raw) => events.push(JSON.parse(raw.toString())));
+    ws.on('close', (code) => (closed = code));
+    const opened = new Promise<void>((resolve, reject) => {
+      ws.on('open', () => resolve());
+      ws.on('error', reject);
+    });
+    return { ws, events, opened, closedCode: () => closed, send: (event: string, payload: unknown = {}) => ws.send(JSON.stringify({ event, payload })) };
+  };
+  const register = async (email: string) => {
+    const res = await fetch(BASE + '/api/auth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, fullName: 'Test Student', password: 'longpassword1' }),
+    });
+    return ((await res.json()) as any).accessToken as string;
+  };
+
+  test('a token in the address no longer signs anyone in', async () => {
+    const t = await register('urltoken@kab.ac.ug');
+    const s = rawSocket(`sessionId=sess-ml-python&token=${t}`);
+    await s.opened;
+    await sleep(300);
+    s.send('chat:send', { text: 'hello' });
+    await sleep(300);
+    assert.ok(JSON.stringify(s.events).includes('sign in'), 'chat should be refused for a visitor');
+    assert.ok(!s.events.some((e) => e.event === 'chat:message'));
+    s.ws.close();
+  });
+
+  test('sending the token as the first message signs in, and the server confirms it', async () => {
+    const t = await register('firstmsg@kab.ac.ug');
+    const s = rawSocket('sessionId=sess-ml-python');
+    await s.opened;
+    s.send('auth', { token: t });
+    await sleep(300);
+    assert.ok(s.events.some((e) => e.event === 'auth:ok' && e.payload.userId));
+    s.send('chat:send', { text: 'hello after auth' });
+    await sleep(300);
+    assert.ok(s.events.some((e) => e.event === 'chat:message'));
+    s.ws.close();
+  });
+
+  test('a private class waits for the sign-in message, then lets an allowed person in', async () => {
+    // Seeded students cannot sign in on a fresh server, so use the admin (admins may enter any class).
+    const claim = await fetch(BASE + '/api/auth/claim-admin', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'longpassword1', setupCode }),
+    });
+    const t = ((await claim.json()) as any).accessToken as string;
+    assert.ok(t, 'admin claim should return a token');
+    const s = rawSocket('sessionId=class-bcs-3104');
+    await s.opened;
+    await sleep(300);
+    assert.equal(s.events.length, 0, 'nothing is sent before we know who this is');
+    s.send('auth', { token: t });
+    await sleep(400);
+    assert.ok(s.events.some((e) => e.event === 'session:init'));
+    assert.equal(s.closedCode(), null);
+    s.ws.close();
+  });
+
+  test('a private class refuses a student who is not enrolled, and closes a silent socket', async () => {
+    const t = await register('stranger@kab.ac.ug');
+    const a = rawSocket('sessionId=class-bcs-3104');
+    await a.opened;
+    a.send('auth', { token: t });
+    await sleep(400);
+    assert.equal(a.closedCode(), 1008);
+    assert.ok(!a.events.some((e) => e.event === 'session:init'));
+
+    const b = rawSocket('sessionId=class-bcs-3104');
+    await b.opened;
+    await sleep(5600);
+    assert.equal(b.closedCode(), 1008, 'no sign-in message within 5 seconds closes the socket');
+  });
+});
+
+describe('ids are unguessable and never collide (Task 8)', () => {
+  test('two messages sent in the same millisecond get different ids, in UUID form', async () => {
+    const t = ((await (await fetch(BASE + '/api/auth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'ids@kab.ac.ug', fullName: 'Ids Student', password: 'longpassword1' }),
+    })).json()) as any).accessToken as string;
+    const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?sessionId=sess-ml-python`);
+    const got: any[] = [];
+    ws.on('message', (raw) => got.push(JSON.parse(raw.toString())));
+    await new Promise<void>((r) => ws.on('open', () => r()));
+    ws.send(JSON.stringify({ event: 'auth', payload: { token: t } }));
+    await sleep(200);
+    ws.send(JSON.stringify({ event: 'chat:send', payload: { stickerId: 'ship-it' } }));
+    await sleep(1200);
+    ws.send(JSON.stringify({ event: 'chat:send', payload: { stickerId: 'cheers' } }));
+    await sleep(500);
+    const ids = got.filter((e) => e.event === 'chat:message').map((e) => e.payload.id as string);
+    assert.equal(ids.length, 2);
+    assert.notEqual(ids[0], ids[1]);
+    for (const id of ids) assert.match(id, /^msg-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    ws.close();
   });
 });

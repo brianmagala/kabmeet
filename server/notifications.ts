@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 /*
  * Notifications (Task 13): the in-app bell, and Web Push as an extra copy for people who allowed it.
  *
@@ -173,7 +174,7 @@ export function notify(userId: string, input: NotifyInput, now: Date = new Date(
   if (!prefs.kinds[input.kind]) return null;
 
   const entry: AppNotification = {
-    id: `ntf-${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
+    id: `ntf-${randomUUID()}`,
     kind: input.kind,
     title: input.title,
     body: input.body,
