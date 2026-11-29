@@ -14,6 +14,7 @@ import {
 import { useKabmeet } from '../context/KabmeetContext';
 import { KabmeetLoadingCard } from '../components/KabmeetLoader';
 import { EngagementPanel } from '../components/EngagementPanel';
+import { Emoji } from '../components/Emoji';
 import { NotificationSettings } from '../components/NotificationSettings';
 import { PillPulseButton } from '../components/KabmeetMoments';
 import type { AttendanceRecord, AuthUser, Community, KabSession } from '../types/kabmeet';
@@ -367,7 +368,10 @@ export function ProfilePage() {
           </h2>
           {data.myCommunities.length === 0 ? (
             <div className="rounded-xl border border-border bg-surface p-6 text-xs text-muted">
-              Follow IndabaX, KAB AI, or campus tech clubs from the Communities tab.
+              <p className="font-display text-base font-semibold text-foreground">
+                Find your people <Emoji symbol="🤝" label="Handshake" />
+              </p>
+              <p className="mt-1">Follow IndabaX, KAB AI, or campus tech clubs from the Communities tab.</p>
             </div>
           ) : (
             <div className="space-y-3">

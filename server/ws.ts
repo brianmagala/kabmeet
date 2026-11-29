@@ -2,6 +2,8 @@ import { isSameOrigin, sessionTokenFromCookies } from './session-cookie';
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { hashToken, isStaffOrHost } from './auth';
+import { allowBurst, isAllowedReaction } from '../src/shared/reactions';
+import { getSticker } from '../src/shared/stickers';
 import { notifyAward, notifyHandApproved, setNotificationListener } from './notifications';
 import {
   presenceEnter,
@@ -29,6 +31,8 @@ interface ClientMeta {
   sessionId: string;
   user: StoredUser | null;
   lastChatAt: number;
+  /** Times of this person's recent reactions and stickers, for the per-second limit. */
+  bursts: number[];
   /** Who engagement is counting this connection for (null = visitor). Kept in step with `user`. */
   presenceUserId: string | null;
   /** The Host Panel watches the room to moderate it. That is not the same as attending. */
@@ -252,6 +256,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       sessionId,
       user,
       lastChatAt: 0,
+      bursts: [],
       presenceUserId: monitor ? null : (user?.id ?? null),
       monitor,
     };
@@ -332,7 +337,17 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           return;
         }
         let text = String(payload.text ?? '').trim().slice(0, 400);
-        const stickerId = typeof payload.stickerId === 'string' ? payload.stickerId : undefined;
+        let stickerId: string | undefined;
+        if (payload.stickerId !== undefined) {
+          const sticker = getSticker(payload.stickerId);
+          if (!sticker) {
+            sendError(ws, 'That sticker is not available.');
+            return;
+          }
+          if (!allowBurst(meta.bursts, now)) return; // same limit as reactions
+          stickerId = sticker.id;
+          text = sticker.label; // the server decides the words, never the client
+        }
         if (!text && !stickerId) return;
 
         for (const word of currentMod.blockedWords) {
@@ -376,9 +391,14 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       }
 
       if (event === 'reaction:heart') {
-        const ALLOWED_REACTIONS = new Set(['❤️', '🔥', '👏', '🙌', '😂', '😮', '🚀', '💯']);
         const rawEmoji = typeof payload.emoji === 'string' ? payload.emoji.trim() : '❤️';
-        const emoji = ALLOWED_REACTIONS.has(rawEmoji) ? rawEmoji : '❤️';
+        if (!isAllowedReaction(rawEmoji)) {
+          sendError(ws, 'That reaction is not available.');
+          return;
+        }
+        // About 5 per second per person. Extra ones are dropped quietly so a held-down button does not spam errors.
+        if (!allowBurst(meta.bursts, Date.now())) return;
+        const emoji = rawEmoji;
         const rawLeft =
           typeof payload.leftPercent === 'number' && Number.isFinite(payload.leftPercent)
             ? Math.max(8, Math.min(92, Math.round(payload.leftPercent)))
