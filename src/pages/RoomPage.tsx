@@ -231,6 +231,8 @@ export function RoomPage() {
     };
   }, [micOn, emit]);
 
+  const notedNoVideoRef = useRef(false);
+
   // Toggle Camera independently with relaxed constraints & fallback
   const toggleCamera = useCallback(async () => {
     if (!myParticipant?.isSpeaker) {
@@ -251,7 +253,7 @@ export function RoomPage() {
         try {
           stream = await navigator.mediaDevices.getUserMedia({
             video: dataSaver
-              ? { width: { ideal: 640 }, height: { ideal: 360 } }
+              ? { width: { ideal: 640 }, height: { ideal: 360, max: 360 }, frameRate: { ideal: 15, max: 15 } }
               : { width: { ideal: 1280 }, height: { ideal: 720 } },
             audio: false,
           });
@@ -262,7 +264,15 @@ export function RoomPage() {
             throw constraintErr;
           }
         }
-        const publishError = await video.publish(stream.getVideoTracks()[0], 'camera');
+        // With no video server the camera still works as a private preview.
+        const previewOnly = video.status === 'unconfigured';
+        if (previewOnly && !notedNoVideoRef.current) {
+          notedNoVideoRef.current = true;
+          pushToast('Video is not set up, so others cannot see you.', 'info');
+        }
+        const publishError = previewOnly
+          ? null
+          : await video.publish(stream.getVideoTracks()[0], 'camera', dataSaver);
         if (publishError) {
           stream.getTracks().forEach((t) => t.stop());
           const msg = `Camera could not be shared: ${publishError}`;
@@ -276,7 +286,7 @@ export function RoomPage() {
           setActiveVideoStream(stream);
         }
         setCamOn(true);
-        emit('room:media_state', { camOn: true });
+        if (!previewOnly) emit('room:media_state', { camOn: true });
       } catch (err) {
         const msg = explainMediaError(err, 'Camera');
         setMediaNotice(msg);
@@ -292,7 +302,7 @@ export function RoomPage() {
         setActiveVideoStream(null);
       }
       setCamOn(false);
-      emit('room:media_state', { camOn: false });
+      if (video.status !== 'unconfigured') emit('room:media_state', { camOn: false });
     }
   }, [camOn, screenSharing, dataSaver, myParticipant?.isSpeaker, emit, pushToast, video]);
 
@@ -649,61 +659,7 @@ export function RoomPage() {
   const raisedHands = participants.filter((p) => p.handRaised);
   const latestCaption = state?.captions[state.captions.length - 1];
 
-  return (
-    <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
-      {/* Top Room Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3">
-        <div>
-          <p className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-muted">
-            <SignalBars
-              level={!connected ? 'reconnecting' : isSlowNetwork ? 'weak' : 'strong'}
-              label={!connected ? 'Reconnecting' : isSlowNetwork ? 'Weak signal' : 'Connected'}
-            />
-            <span>
-              {session.communityName}
-              {dataSaver ? ' · Data saver (360p)' : ''}
-            </span>
-          </p>
-          <h1 className="font-display text-xl font-bold tracking-wide">{session.title}</h1>
-        </div>
-        <div className="flex items-center gap-2 text-xs">
-          <span className="rounded-full bg-night-forest px-3 py-1 font-mono tabular-nums text-mist">
-            {participants.length} in room
-          </span>
-          {isStaff && waitingRoom.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setSidePanel('people')}
-              className="rounded-full bg-sun-yellow px-3 py-1 font-semibold text-night-forest"
-            >
-              {waitingRoom.length} waiting
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Main Stage + Side Panel */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        {/* Reflowing Video Grid */}
-        <div
-          className={`${
-            sidePanel === 'none' ? 'lg:col-span-12' : 'lg:col-span-8'
-          } flex flex-col gap-3`}
-        >
-          <div
-            {...doubleTapHandlers}
-            className="relative select-none"
-          >
-            <div
-              className={`grid gap-3 ${
-                participants.length <= 1
-                  ? 'grid-cols-1'
-                  : participants.length <= 4
-                    ? 'grid-cols-1 sm:grid-cols-2'
-                    : 'grid-cols-2 md:grid-cols-3'
-              }`}
-            >
-              {participants.map((p) => {
+  const renderTile = (p: (typeof participants)[number], small = false) => {
                 const isMe = p.clientId === clientId;
                 const remote = isMe ? undefined : video.remoteVideo[p.userId];
                 const remoteTrack = remote?.screen ?? remote?.camera;
@@ -713,7 +669,7 @@ export function RoomPage() {
                 return (
                   <div
                     key={p.clientId}
-                    className={`relative aspect-video overflow-hidden rounded-xl border-2 bg-night-forest ${
+                    className={`relative ${small ? 'w-40 shrink-0 sm:w-48' : ''} aspect-video overflow-hidden rounded-xl border-2 bg-night-forest ${
                       isSpeakingNow
                         ? 'border-sun-yellow'
                         : 'border-border'
@@ -790,8 +746,109 @@ export function RoomPage() {
                     </div>
                   </div>
                 );
-              })}
-            </div>
+  };
+
+
+  // Layout: up to 12 tiles (me, sharers and whoever is speaking first), the rest as "+N more".
+  // When someone shares a screen or slide, that tile is pinned large and the others sit in a strip.
+  const MAX_TILES = 12;
+  const isSharer = (p: (typeof participants)[number]) =>
+    p.clientId === clientId
+      ? screenSharing || Boolean(sharedSlideUrl)
+      : Boolean(video.remoteVideo[p.userId]?.screen) || Boolean(p.sharedSlideUrl);
+  const isSpeakingTile = (p: (typeof participants)[number]) =>
+    p.clientId === clientId ? speakingLocal || p.speaking : p.speaking || video.activeSpeakers.includes(p.userId);
+  let shown = participants;
+  if (participants.length > MAX_TILES) {
+    const rank = (p: (typeof participants)[number]) =>
+      p.clientId === clientId ? 0 : isSharer(p) ? 1 : isSpeakingTile(p) ? 2 : 3;
+    shown = participants
+      .map((p, i) => ({ p, i }))
+      .sort((x, y) => rank(x.p) - rank(y.p) || x.i - y.i)
+      .slice(0, MAX_TILES)
+      .map((x) => x.p);
+  }
+  const hiddenCount = participants.length - shown.length;
+  const pinned = shown.find(isSharer);
+  const moreTile = hiddenCount > 0 && (
+    <div
+      key="more"
+      className="flex aspect-video items-center justify-center rounded-xl border-2 border-border bg-surface font-display text-lg font-bold uppercase text-muted"
+    >
+      +{hiddenCount} more
+    </div>
+  );
+  const stage = pinned ? (
+    <div className="flex flex-col gap-3">
+      <div className="mx-auto w-full max-w-4xl">{renderTile(pinned)}</div>
+      {(shown.length > 1 || hiddenCount > 0) && (
+        <div className="flex gap-3 overflow-x-auto pb-1">
+          {shown.filter((p) => p !== pinned).map((p) => renderTile(p, true))}
+          {hiddenCount > 0 && <div className="flex w-40 shrink-0 items-center justify-center rounded-xl border-2 border-border bg-surface text-sm font-bold text-muted">+{hiddenCount} more</div>}
+        </div>
+      )}
+    </div>
+  ) : (
+    <div
+      className={`grid gap-3 ${
+        shown.length <= 1
+          ? 'grid-cols-1'
+          : shown.length <= 4
+            ? 'grid-cols-1 sm:grid-cols-2'
+            : 'grid-cols-2 md:grid-cols-3'
+      }`}
+    >
+      {shown.map((p) => renderTile(p))}
+      {moreTile}
+    </div>
+  );
+
+  return (
+    <div className="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
+      {/* Top Room Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3">
+        <div>
+          <p className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-muted">
+            <SignalBars
+              level={!connected ? 'reconnecting' : isSlowNetwork ? 'weak' : 'strong'}
+              label={!connected ? 'Reconnecting' : isSlowNetwork ? 'Weak signal' : 'Connected'}
+            />
+            <span>
+              {session.communityName}
+              {dataSaver ? ' · Data saver (360p)' : ''}
+            </span>
+          </p>
+          <h1 className="font-display text-xl font-bold tracking-wide">{session.title}</h1>
+        </div>
+        <div className="flex items-center gap-2 text-xs">
+          <span className="rounded-full bg-night-forest px-3 py-1 font-mono tabular-nums text-mist">
+            {participants.length} in room
+          </span>
+          {isStaff && waitingRoom.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSidePanel('people')}
+              className="rounded-full bg-sun-yellow px-3 py-1 font-semibold text-night-forest"
+            >
+              {waitingRoom.length} waiting
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Stage + Side Panel */}
+      <div className="grid gap-4 lg:grid-cols-12">
+        {/* Reflowing Video Grid */}
+        <div
+          className={`${
+            sidePanel === 'none' ? 'lg:col-span-12' : 'lg:col-span-8'
+          } flex flex-col gap-3`}
+        >
+          <div
+            {...doubleTapHandlers}
+            className="relative select-none"
+          >
+            {stage}
 
             <FloatingReactionsOverlay hearts={hearts} tapBursts={tapBursts} />
 

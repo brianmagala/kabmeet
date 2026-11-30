@@ -213,13 +213,15 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
         const res = await fetch(url, { ...init, headers, credentials: 'same-origin' });
         if (!res.ok) {
           let message = 'Something went wrong. Please try again.';
+          let code: string | undefined;
           try {
-            const data = (await res.json()) as { message?: string };
+            const data = (await res.json()) as { message?: string; code?: string };
             if (data.message) message = data.message;
+            code = data.code;
           } catch {
             // Use fallback
           }
-          throw new Error(message);
+          throw Object.assign(new Error(message), { status: res.status, code });
         }
         return (await res.json()) as T;
       } finally {

@@ -316,6 +316,35 @@ describe('video tokens (video configured)', () => {
     assert.equal((await tokenFor(roomId, member.token)).json.canPublish, false);
   });
 
+  test('a speaker approval and a mute survive a reconnect; a removed person starts over', async () => {
+    const hostSocket = await joinRoom(roomId, adminToken);
+    const person = await register(server.base, 'reconnect@kab.ac.ug');
+    let socket = await joinRoom(roomId, person.token);
+    await hostSocket.waitForRoom((r) => r.waitingRoom.some((w) => w.userId === person.user.id));
+    hostSocket.send('room:admit_guest', { clientId: socket.clientId });
+    await socket.waitForRoom((r) => r.participants.some((p) => p.userId === person.user.id));
+    hostSocket.send('room:approve_speaker', { clientId: socket.clientId });
+    await socket.waitForRoom((r) => r.participants.some((p) => p.userId === person.user.id && p.isSpeaker));
+    hostSocket.send('room:mute_peer', { clientId: socket.clientId });
+    await socket.waitForRoom((r) => r.participants.some((p) => p.userId === person.user.id && p.mutedByHost));
+
+    // The connection drops and comes back: no waiting room, still a muted speaker.
+    socket.close();
+    await hostSocket.waitForRoom((r) => !r.participants.some((p) => p.userId === person.user.id));
+    socket = await joinRoom(roomId, person.token);
+    await socket.waitForRoom((r) =>
+      r.participants.some((p) => p.userId === person.user.id && p.isSpeaker && p.mutedByHost),
+    );
+    assert.equal((await tokenFor(roomId, person.token)).json.canPublish, true);
+
+    // Removed by the host: the memory is wiped, so the next visit waits outside again.
+    hostSocket.send('room:remove_peer', { clientId: socket.clientId });
+    await hostSocket.waitForRoom((r) => !r.participants.some((p) => p.userId === person.user.id));
+    const back = await joinRoom(roomId, person.token);
+    await hostSocket.waitForRoom((r) => r.waitingRoom.some((w) => w.userId === person.user.id));
+    back.close();
+  });
+
   test('a shared slide (about 300 KB) travels over the websocket without dropping the connection', async () => {
     const hostSocket = await joinRoom(roomId, adminToken);
     await hostSocket.waitForRoom((r) => r.participants.some((p) => p.userId === adminId));
