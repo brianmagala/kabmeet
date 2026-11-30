@@ -97,6 +97,23 @@ export function isAutoAdmitted(user: StoredUser, session: KabSession | undefined
   return isStaffOrHost(user.role) || user.role === 'SPEAKER' || Boolean(session?.isPrivateClass);
 }
 
+/**
+ * What the host decided about a person, kept in memory so a dropped connection or a page
+ * refresh does not make them ask again. Forgotten when the host removes them.
+ */
+const rememberedSeats = new Map<string, Map<string, { isSpeaker: boolean; mutedByHost: boolean }>>();
+
+function rememberSeat(sessionId: string, userId: string, isSpeaker: boolean, mutedByHost: boolean): void {
+  if (!userId) return;
+  let bySession = rememberedSeats.get(sessionId);
+  if (!bySession) rememberedSeats.set(sessionId, (bySession = new Map()));
+  bySession.set(userId, { isSpeaker, mutedByHost });
+}
+
+function forgetSeat(sessionId: string, userId: string): void {
+  rememberedSeats.get(sessionId)?.delete(userId);
+}
+
 export type RoomSeat =
   | { state: 'waiting' }
   | { state: 'admitted'; isSpeaker: boolean; mutedByHost: boolean };
@@ -615,7 +632,8 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       if (event === 'room:join') {
         const participants = getRoomParticipants(sessionId);
         const waiting = getWaitingMap(sessionId);
-        const autoAdmit = isAutoAdmitted(actor, sess);
+        const remembered = rememberedSeats.get(sessionId)?.get(actor.id);
+        const autoAdmit = isAutoAdmitted(actor, sess) || Boolean(remembered);
 
         const displayName = actor.nickname?.trim() || actor.fullName;
         if (!autoAdmit && payload.requireWaitingRoom !== false && !participants.has(meta.clientId)) {
@@ -632,7 +650,8 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           return;
         }
 
-        const isSpeaker = isStaffOrHost(role) || role === 'SPEAKER';
+        const isSpeaker = isStaffOrHost(role) || role === 'SPEAKER' || Boolean(remembered?.isSpeaker);
+        const restoredMute = Boolean(remembered?.mutedByHost) && !(isStaffOrHost(role) || role === 'SPEAKER');
         participants.set(meta.clientId, {
           clientId: meta.clientId,
           userId: actor.id,
@@ -643,7 +662,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           screenSharing: false,
           isSpeaker,
           handRaised: false,
-          mutedByHost: false,
+          mutedByHost: restoredMute,
           speaking: false,
         });
         // A returning person may still be connected to the media server with old rights.
@@ -756,6 +775,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
             target.sharedSlideUrl = null;
             target.speaking = false;
           }
+          rememberSeat(sessionId, target.userId, promote, false);
           // Camera, microphone and screen only flow while the media server says yes.
           syncVideoRights(sessionId, target.userId);
           broadcastToSession(sessionId, 'room:state', {
@@ -779,12 +799,14 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
             target.micOn = false;
             target.speaking = false;
             target.mutedByHost = true;
+            rememberSeat(sessionId, target.userId, target.isSpeaker, true);
             // Take the microphone permission away so the person cannot simply unmute.
             syncVideoRights(sessionId, target.userId);
           }
         } else {
           const removed = participants.get(targetClientId);
           participants.delete(targetClientId);
+          if (removed) forgetSeat(sessionId, removed.userId);
           if (removed && getRoomSeat(sessionId, removed.userId) === null) {
             void getVideoProvider().removeParticipant(sessionId, removed.userId);
           }
@@ -902,7 +924,12 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       meta.presenceUserId = null;
       const participants = getRoomParticipants(sessionId);
       const waiting = getWaitingMap(sessionId);
+      const leftSeat = participants.get(meta.clientId);
       const changedRoom = participants.delete(meta.clientId) || waiting.delete(meta.clientId);
+      // Closing the page closes the video too, unless the same person is still here on another tab.
+      if (leftSeat && getRoomSeat(sessionId, leftSeat.userId) === null) {
+        void getVideoProvider().removeParticipant(sessionId, leftSeat.userId);
+      }
       if (sess) {
         sess.viewerCount = getLiveViewerCount(sessionId);
         store.save();

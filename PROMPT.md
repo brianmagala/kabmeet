@@ -105,7 +105,7 @@ Status words: `OPEN` > `IN PROGRESS` > `READY FOR REVIEW` > `VERIFIED` (or `REWO
 
 ## 7. Task queue and priority order (kept by the Master)
 
-**Order of work:** 1b > 4b > 10 > 15 > 6 > 11 > 12 > 2 > 3 (3 needs Brian). Task 17 is first because it is small, documentation only, and unblocks video (camera, microphone and screen share cannot work until IT sets up LiveKit). Reason: fix what hurts every user first (refresh, fonts), then polish video, then the feel of the site, then trustworthy data.
+**Order of work:** 4b > 10 > 15 > 6 > 11 > 12 > 2 > 3 (3 needs Brian). Task 17 is first because it is small, documentation only, and unblocks video (camera, microphone and screen share cannot work until IT sets up LiveKit). Reason: fix what hurts every user first (refresh, fonts), then polish video, then the feel of the site, then trustworthy data.
 
 | Task | Name | Status |
 |---|---|---|
@@ -133,7 +133,9 @@ Status words: `OPEN` > `IN PROGRESS` > `READY FOR REVIEW` > `VERIFIED` (or `REWO
 ### Task 1: Real video behind an adapter (`VERIFIED`)
 Done by an Executor, verified by the Master on 2026-11-25. See the report in section 10 and the Master's review in section 9.
 
-### Task 1b: Video polish and safety follow-ups (`OPEN`)
+### Task 1b: Video polish and safety follow-ups (`VERIFIED`)
+Built by the Master on 2026-11-30 (branch `task-1b-video-polish`). Typecheck, build and 146 tests pass. **Done:** items 1 to 7. Browser-checked with 14 people in a room (12 tiles and "+2 more", no sideways scroll at 390 px) and with no LiveKit (camera shows own preview, one notice). **Not checked by eye:** the pinned screen-share layout (needs a real share) and a real LiveKit server; do both on the real machine. **Notes:** `apiFetch` errors now carry `status` and `code`. 403 with `WAITING` or `NOT_IN_ROOM` and network errors still retry; any other 403 and 409 stop with a message. Seat memory is in memory only, so a server restart forgets it. A remembered person skips the waiting room; removing them wipes it. Data Saver sender limits apply when the camera starts (changing the switch while the camera is on takes effect on the next start). Small leftover: in the smallest tiles the "Audio speaker" label touches the name tag.
+(original brief below)
 **Goal:** close the gaps the review found in Task 1.
 1. **Stop the retry loop.** In `src/video/useRoomVideo.ts`, when the token route answers 403 (not in room, removed) or 409 (session ended), stop retrying and show a clear message ("You were removed from this room" / "This session has ended"). Today it retries every 3 to 5 seconds forever.
 2. **Closing the page or websocket closes video.** In `server/ws.ts` on websocket close, if that person has no other seat in the room, call `removeParticipant`.
@@ -608,3 +610,4 @@ Suggestions: add "how to run and test", "not in scope", "verify with" to each ta
 Verify with: `npm test` and `npx tsc --noEmit && npx vite build`.
 Ready for review: yes
 - 2026-11-29: **Task 17 verified and merged by the Master** (PDF is one page, `check:video` fails clearly when unset, 145 tests pass).
+- 2026-11-30: **Task 1b done by the Master** (video retry stop, leave closes video, seat memory across reconnect, 12-tile cap and pinned share, camera preview without LiveKit, memoized hook, Data Saver sender).
