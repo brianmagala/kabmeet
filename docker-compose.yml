@@ -1,0 +1,20 @@
+# Kabmeet — Production Docker Compose (Phase 0 Step A placeholder; configured in Step C)
+services:
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.web
+    ports:
+      - "3000:3000"
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.api
+    ports:
+      - "4000:4000"
+  realtime:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile.realtime
+    ports:
+      - "4100:4100"

@@ -1,0 +1,14 @@
+# Kabmeet — Local Development Docker Compose (Phase 0 Step A placeholder; PostgreSQL, Redis, MinIO, LiveKit added in Step C)
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: kabmeet
+      POSTGRES_USER: kabmeet
+      POSTGRES_PASSWORD: change_me_local_dev
+    ports:
+      - "5432:5432"
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
