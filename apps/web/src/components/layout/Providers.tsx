@@ -64,6 +64,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [theme, setThemeState] = useState<ThemeMode>('light');
   const [hasExplicitChoice, setHasExplicitChoice] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
   const [dataSaver, setDataSaver] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
@@ -80,15 +81,13 @@ export function Providers({ children }: { children: React.ReactNode }) {
       }),
   );
 
-  // Hydrate theme and data saver preferences on mount
+  // Hydrate saved preferences once on mount. A saved theme counts as an explicit choice.
   useEffect(() => {
     try {
       const savedTheme = window.localStorage.getItem(THEME_STORAGE_KEY);
       if (savedTheme === 'light' || savedTheme === 'dark') {
         setThemeState(savedTheme);
         setHasExplicitChoice(true);
-      } else if (isDarkDefaultRoute(pathname)) {
-        setThemeState('dark');
       }
 
       const savedDataSaver = window.localStorage.getItem(DATA_SAVER_STORAGE_KEY);
@@ -98,14 +97,15 @@ export function Providers({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore storage failures in restricted contexts
     }
-  }, [pathname]);
+    setHydrated(true);
+  }, []);
 
-  // Default Watch and Room routes to dark unless the user explicitly chose otherwise
+  // Default Watch and Room routes to dark unless the user explicitly chose otherwise.
+  // Waits for hydration so it can't overwrite a saved choice.
   useEffect(() => {
-    if (!hasExplicitChoice) {
-      setThemeState(isDarkDefaultRoute(pathname) ? 'dark' : 'light');
-    }
-  }, [pathname, hasExplicitChoice]);
+    if (!hydrated || hasExplicitChoice) return;
+    setThemeState(isDarkDefaultRoute(pathname) ? 'dark' : 'light');
+  }, [pathname, hydrated, hasExplicitChoice]);
 
   // Apply .dark class to <html>
   useEffect(() => {

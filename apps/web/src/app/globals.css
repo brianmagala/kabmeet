@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Scan all app source for class names. Automatic detection found none. */
+@source "../";
 @custom-variant dark (&:where(.dark, .dark *));
 @import "../styles/tokens.css";
 
