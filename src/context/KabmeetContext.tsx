@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import type { AuthUser, SiteFooterConfig, UserRole } from '../types/kabmeet';
+import { routeDefaultTheme, savedThemeFrom } from '../lib/theme';
 import {
   buildPath,
   parsePath,
@@ -124,6 +125,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
   const [authLoading, setAuthLoading] = useState<boolean>(true);
 
   const [theme, setTheme] = useState<ThemeMode>('light');
+  const [hydrated, setHydrated] = useState(false);
   const [explicitTheme, setExplicitTheme] = useState<boolean>(false);
   const [dataSaver, setDataSaver] = useState<boolean>(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -272,12 +274,12 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
     };
   }, [apiFetch]);
 
-  // Hydrate theme & data saver preferences
+  // Hydrate theme & data saver preferences once, on mount
   useEffect(() => {
     try {
-      const savedTheme = window.localStorage.getItem(THEME_KEY);
-      if (savedTheme === 'light' || savedTheme === 'dark') {
-        setTheme(savedTheme);
+      const saved = savedThemeFrom(window.localStorage.getItem(THEME_KEY));
+      if (saved) {
+        setTheme(saved);
         setExplicitTheme(true);
       }
       if (window.localStorage.getItem(DATA_SAVER_KEY) === 'true') {
@@ -286,14 +288,15 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore storage access errors
     }
+    setHydrated(true);
   }, []);
 
-  // Watch and Room default to dark unless the user manually toggled
+  // Watch and Room default to dark unless the user chose a theme. Wait for hydration,
+  // or this runs first and overwrites the saved choice.
   useEffect(() => {
-    if (!explicitTheme) {
-      setTheme(route === 'watch' || route === 'room' ? 'dark' : 'light');
-    }
-  }, [route, explicitTheme]);
+    if (!hydrated || explicitTheme) return;
+    setTheme(routeDefaultTheme(route));
+  }, [route, hydrated, explicitTheme]);
 
   useEffect(() => {
     const root = document.documentElement;
