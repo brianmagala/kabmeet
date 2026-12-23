@@ -32,10 +32,12 @@ export function PWAInstallButton() {
       <button
         type="button"
         onClick={install}
+        aria-label="Install app"
+        title="Install app"
         className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/25 bg-white/10 px-3 text-xs font-medium text-white transition-colors duration-150 hover:border-amber-gold hover:bg-white/15"
       >
         <Download className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-        <span className="hidden xl:inline">Install app</span>
+        <span className="hidden 2xl:inline">Install app</span>
       </button>
     );
   }
@@ -46,10 +48,12 @@ export function PWAInstallButton() {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
+          aria-label="Install app"
+          title="Install app"
           className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/25 bg-white/10 px-3 text-xs font-medium text-white transition-colors duration-150 hover:border-amber-gold hover:bg-white/15"
         >
           <Download className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-          <span className="hidden xl:inline">Install</span>
+          <span className="hidden 2xl:inline">Install</span>
         </button>
 
         {showIOSGuide && (
@@ -173,7 +177,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           {/* Spaced-Capitals Primary Nav */}
-          <nav aria-label="Primary navigation" className="hidden items-center gap-5 md:flex lg:gap-7">
+          <nav aria-label="Primary navigation" className="hidden min-w-0 flex-1 items-center gap-5 overflow-x-auto md:flex 2xl:gap-7 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {navLinks
               .filter((l) => l.visible)
               .map((link) => {
