@@ -9,6 +9,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import type { Room } from 'livekit-client';
+import { createTrackSender, type LocalTracks } from '../src/video/trackSender';
 
 interface RunningServer {
   base: string;
@@ -96,6 +98,9 @@ class RoomSocket {
   readonly inbox: Array<{ event: string; payload: any }> = [];
   clientId = '';
   authed = false;
+  /** The room as a browser sees it: room:state replaces the list, room:peer changes one person. */
+  room: { participants: any[]; waitingRoom: any[] } | null = null;
+  private slides = new Map<string, string | null | undefined>();
   private readonly ws: WebSocket;
 
   constructor(base: string, sessionId: string, token: string) {
@@ -106,7 +111,22 @@ class RoomSocket {
       if (msg.event === 'session:init') this.clientId = msg.payload.clientId;
       if (msg.event === 'auth:ok') this.authed = true;
       this.inbox.push(msg);
+      this.followRoom(msg);
     });
+  }
+
+  private followRoom({ event, payload }: { event: string; payload: any }): void {
+    if (event === 'session:init') this.slides = new Map(payload.snapshot.participants.map((p: any) => [p.clientId, p.sharedSlideUrl]));
+    if (event === 'room:state') {
+      // A person without sharedSlideUrl still has the slide that was sent before.
+      const participants = payload.participants.map((p: any) => ('sharedSlideUrl' in p ? p : { ...p, sharedSlideUrl: this.slides.get(p.clientId) }));
+      this.room = { participants, waitingRoom: payload.waitingRoom };
+    }
+    if (event === 'room:peer' && this.room) {
+      const participants = this.room.participants.map((p) => (p.clientId === payload.clientId ? { ...p, ...payload.change } : p));
+      this.room = { ...this.room, participants };
+    }
+    if (this.room && event.startsWith('room:')) this.slides = new Map(this.room.participants.map((p) => [p.clientId, p.sharedSlideUrl]));
   }
 
   get open(): boolean {
@@ -117,16 +137,11 @@ class RoomSocket {
     this.ws.send(JSON.stringify({ event, payload }));
   }
 
-  /** Waits until the latest room:state satisfies the check. */
+  /** Waits until the room, as this person sees it, satisfies the check. */
   async waitForRoom(check: (room: { participants: any[]; waitingRoom: any[] }) => boolean): Promise<void> {
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
-      for (let i = this.inbox.length - 1; i >= 0; i--) {
-        if (this.inbox[i].event === 'room:state') {
-          if (check(this.inbox[i].payload)) return;
-          break;
-        }
-      }
+      if (this.room && check(this.room)) return;
       await new Promise((r) => setTimeout(r, 25));
     }
     throw new Error('timed out waiting for the room state');
@@ -327,6 +342,45 @@ describe('video tokens (video configured)', () => {
     assert.ok(hostSocket.open, 'connection should still be open');
   });
 
+  test('talking, raised hands and new people never resend the slide, and everyone still sees it', async () => {
+    const slide = `data:image/jpeg;base64,${'B'.repeat(300_000)}`;
+    const hostSocket = await joinRoom(roomId, adminToken);
+    const isHost = (p: any) => p.clientId === hostSocket.clientId;
+    await hostSocket.waitForRoom((r) => r.participants.some(isHost));
+    const viewer = await register(server.base, 'viewer@kab.ac.ug');
+    const viewerSocket = await joinRoom(roomId, viewer.token);
+    await hostSocket.waitForRoom((r) => r.waitingRoom.some((w) => w.userId === viewer.user.id));
+    hostSocket.send('room:admit_guest', { clientId: viewerSocket.clientId });
+    await viewerSocket.waitForRoom((r) => r.participants.some((p) => p.userId === viewer.user.id));
+    hostSocket.send('room:media_state', { micOn: true, sharedSlideUrl: slide });
+    await viewerSocket.waitForRoom((r) => r.participants.some((p) => isHost(p) && p.sharedSlideUrl === slide));
+
+    // From here on the viewer already has the slide.
+    const from = viewerSocket.inbox.length;
+    for (const speaking of [true, false, true]) hostSocket.send('room:media_state', { speaking });
+    viewerSocket.send('room:raise_hand', { raised: true });
+    const late = await register(server.base, 'late@kab.ac.ug');
+    const lateSocket = await joinRoom(roomId, late.token);
+    await hostSocket.waitForRoom((r) => r.waitingRoom.some((w) => w.userId === late.user.id));
+    hostSocket.send('room:admit_guest', { clientId: lateSocket.clientId });
+    await viewerSocket.waitForRoom(
+      (r) =>
+        r.participants.some((p) => isHost(p) && p.speaking && p.sharedSlideUrl === slide) &&
+        r.participants.some((p) => p.userId === viewer.user.id && p.handRaised) &&
+        r.participants.some((p) => p.userId === late.user.id),
+    );
+    const roomMessages = viewerSocket.inbox.slice(from).filter((m) => m.event.startsWith('room:'));
+    assert.ok(roomMessages.length >= 5, `expected the changes to arrive, got ${roomMessages.length}`);
+    const largest = Math.max(...roomMessages.map((m) => JSON.stringify(m).length));
+    assert.ok(largest < 20_000, `a room update was ${largest} characters, the slide must not be sent again`);
+
+    // Someone who arrives later sees the slide too, and it disappears for everyone when the host stops.
+    await lateSocket.waitForRoom((r) => r.participants.some((p) => isHost(p) && p.sharedSlideUrl === slide));
+    hostSocket.send('room:media_state', { sharedSlideUrl: null });
+    for (const s of [viewerSocket, lateSocket]) await s.waitForRoom((r) => r.participants.some((p) => isHost(p) && !p.sharedSlideUrl));
+    [hostSocket, viewerSocket, lateSocket].forEach((s) => s.close());
+  });
+
   test('only the session organizer can accept or decline viewers, and declined viewers stay out', async () => {
     const otherHost = await register(server.base, 'otherhost@kab.ac.ug');
     const promote = await call(
@@ -459,5 +513,92 @@ describe('video tokens (no media server configured)', () => {
   test('access rules still apply first: signed-out people get a 401', async () => {
     const r = await call(server.base, 'POST', '/api/sessions/sess-ml-python/video-token');
     assert.equal(r.status, 401);
+  });
+});
+
+/** Stands in for a connected LiveKit room: remembers what is published, and can be slow or say no. */
+function fakeRoom() {
+  const published = new Map<string, { mediaStreamTrack: MediaStreamTrack }>();
+  const room = {
+    state: 'connected',
+    sent: 0,
+    refuse: null as Error | null,
+    arrive: Promise.resolve(),
+    onAir: () => [...published.keys()].sort().join('+'),
+    localParticipant: {
+      getTrackPublication: (source: string) => (published.has(source) ? { track: published.get(source) } : undefined),
+      async publishTrack(track: MediaStreamTrack, options: { source: string }) {
+        room.sent++;
+        await room.arrive;
+        if (room.refuse) throw room.refuse;
+        published.set(options.source, { mediaStreamTrack: track });
+      },
+      async unpublishTrack(track: MediaStreamTrack | { mediaStreamTrack: MediaStreamTrack }) {
+        for (const [source, p] of published) if (p === track || p.mediaStreamTrack === track) published.delete(source);
+      },
+    },
+  };
+  return room;
+}
+
+const liveTrack = (id: string) => ({ id, readyState: 'live' }) as MediaStreamTrack;
+
+describe('sending our own camera, microphone and screen', () => {
+  const setup = (tracks: LocalTracks) => {
+    const room = fakeRoom();
+    return { room, sender: createTrackSender(room as unknown as Room, tracks) };
+  };
+
+  test('what was switched on before the room was ready is sent once it is, and only once', async () => {
+    const { room, sender } = setup({ camera: liveTrack('cam'), microphone: liveTrack('mic') });
+    assert.deepEqual(await Promise.all([sender.sync(), sender.send('camera')]), [null, null]);
+    assert.equal(await sender.sync(), null);
+    assert.equal(room.onAir(), 'camera+microphone');
+    assert.equal(room.sent, 2);
+  });
+
+  test('after a lost connection everything still on is sent again', async () => {
+    const tracks: LocalTracks = { camera: liveTrack('cam'), screen: liveTrack('screen') };
+    await setup(tracks).sender.sync();
+    delete tracks.screen; // switched off while we were away
+    const next = setup(tracks);
+    await next.sender.sync();
+    assert.equal(next.room.onAir(), 'camera');
+  });
+
+  test('a camera switched off while it is still being sent does not stay visible', async () => {
+    const tracks: LocalTracks = { camera: liveTrack('cam') };
+    const { room, sender } = setup(tracks);
+    let arrive = () => {};
+    room.arrive = new Promise((resolve) => (arrive = resolve));
+    const sending = sender.send('camera');
+    delete tracks.camera;
+    await sender.takeBack('camera');
+    arrive();
+    assert.equal(await sending, null);
+    assert.equal(room.onAir(), '');
+  });
+
+  test('something switched off while the room was reconnecting is taken back afterwards', async () => {
+    const tracks: LocalTracks = { camera: liveTrack('cam') };
+    const { room, sender } = setup(tracks);
+    await sender.sync();
+    delete tracks.camera;
+    await sender.sync();
+    assert.equal(room.onAir(), '');
+  });
+
+  test('a refusal is reported and not tried again, but a lost connection is not a refusal', async () => {
+    const tracks: LocalTracks = { camera: liveTrack('cam') };
+    const { room, sender } = setup(tracks);
+    room.refuse = new Error('not allowed');
+    room.state = 'disconnected';
+    assert.equal(await sender.send('camera'), null);
+    assert.ok(tracks.camera, 'kept, to be sent when we are back');
+    room.state = 'connected';
+    assert.equal(await sender.sync(), 'not allowed');
+    assert.equal(tracks.camera, undefined);
+    assert.equal(await sender.sync(), null);
+    assert.equal(room.sent, 2);
   });
 });

@@ -208,6 +208,29 @@ export function broadcastToSession(sessionId: string, event: string, payload: un
   }
 }
 
+/**
+ * Who is in the room and who is waiting, after someone joins or leaves or the host decides something.
+ * A slide is an image of up to 550 KB, so it is not sent again here: a person who is sharing one has no
+ * `sharedSlideUrl`, and browsers keep the slide they got from session:init or room:peer. Null means not sharing.
+ */
+function broadcastRoomState(sessionId: string): void {
+  broadcastToSession(sessionId, 'room:state', {
+    participants: Array.from(getRoomParticipants(sessionId).values(), (p) => ({
+      ...p,
+      sharedSlideUrl: p.sharedSlideUrl ? undefined : null,
+    })),
+    waitingRoom: Array.from(getWaitingMap(sessionId).values()),
+  });
+}
+
+/**
+ * One person's own change: talking, microphone, camera, raised hand or slide. These happen all the time, and
+ * sending the whole list for each one used more data in a room of 100 than the video did.
+ */
+function broadcastRoomPeer(sessionId: string, clientId: string, change: Partial<RoomParticipant>): void {
+  broadcastToSession(sessionId, 'room:peer', { clientId, change });
+}
+
 /** How long a socket for a private session may wait for its sign-in message. */
 const AUTH_WAIT_MS = 5000;
 
@@ -676,10 +699,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ event: 'room:admitted', payload: { waiting: true } }));
           }
-          broadcastToSession(sessionId, 'room:state', {
-            participants: Array.from(participants.values()),
-            waitingRoom: Array.from(waiting.values()),
-          });
+          broadcastRoomState(sessionId);
           return;
         }
 
@@ -699,10 +719,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         });
         // A returning person may still be connected to the media server with old rights.
         syncVideoRights(sessionId, actor.id);
-        broadcastToSession(sessionId, 'room:state', {
-          participants: Array.from(participants.values()),
-          waitingRoom: Array.from(waiting.values()),
-        });
+        broadcastRoomState(sessionId);
         return;
       }
 
@@ -750,10 +767,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
               sendError(guestClient.ws, 'The organizer declined your request to enter this session.');
             }
           }
-          broadcastToSession(sessionId, 'room:state', {
-            participants: Array.from(participants.values()),
-            waitingRoom: Array.from(waiting.values()),
-          });
+          broadcastRoomState(sessionId);
         }
         return;
       }
@@ -792,10 +806,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         broadcastToSession(sessionId, 'room:approval_updated', {
           requireApproval: nextRequireApproval,
         });
-        broadcastToSession(sessionId, 'room:state', {
-          participants: Array.from(participants.values()),
-          waitingRoom: Array.from(waiting.values()),
-        });
+        broadcastRoomState(sessionId);
         return;
       }
 
@@ -807,6 +818,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           if (typeof payload.camOn === 'boolean') p.camOn = p.isSpeaker ? payload.camOn : false;
           if (typeof payload.screenSharing === 'boolean') p.screenSharing = p.isSpeaker ? payload.screenSharing : false;
           if (typeof payload.speaking === 'boolean') p.speaking = payload.speaking && p.micOn;
+          const slideBefore = p.sharedSlideUrl ?? null;
           if (payload.sharedSlideUrl === null) {
             p.sharedSlideUrl = null;
           } else if (
@@ -817,9 +829,13 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           ) {
             p.sharedSlideUrl = payload.sharedSlideUrl;
           }
-          broadcastToSession(sessionId, 'room:state', {
-            participants: Array.from(participants.values()),
-            waitingRoom: Array.from(getWaitingMap(sessionId).values()),
+          const slideNow = p.sharedSlideUrl ?? null;
+          broadcastRoomPeer(sessionId, p.clientId, {
+            micOn: p.micOn,
+            camOn: p.camOn,
+            screenSharing: p.screenSharing,
+            speaking: p.speaking,
+            ...(slideNow !== slideBefore ? { sharedSlideUrl: slideNow } : {}),
           });
         }
         return;
@@ -830,10 +846,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         const p = participants.get(meta.clientId);
         if (p) {
           p.handRaised = typeof payload.raised === 'boolean' ? payload.raised : !p.handRaised;
-          broadcastToSession(sessionId, 'room:state', {
-            participants: Array.from(participants.values()),
-            waitingRoom: Array.from(getWaitingMap(sessionId).values()),
-          });
+          broadcastRoomPeer(sessionId, p.clientId, { handRaised: p.handRaised });
         }
         return;
       }
@@ -864,10 +877,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           }
           // Camera, microphone and screen only flow while the media server says yes.
           syncVideoRights(sessionId, target.userId);
-          broadcastToSession(sessionId, 'room:state', {
-            participants: Array.from(participants.values()),
-            waitingRoom: Array.from(getWaitingMap(sessionId).values()),
-          });
+          broadcastRoomState(sessionId);
         }
         return;
       }
@@ -911,10 +921,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
             targetConn.ws.close(4001, 'Removed by host');
           }
         }
-        broadcastToSession(sessionId, 'room:state', {
-          participants: Array.from(participants.values()),
-          waitingRoom: Array.from(getWaitingMap(sessionId).values()),
-        });
+        broadcastRoomState(sessionId);
         return;
       }
 
@@ -1052,10 +1059,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         peakViewers: mod.peakViewers,
       });
       if (changedRoom) {
-        broadcastToSession(sessionId, 'room:state', {
-          participants: Array.from(participants.values()),
-          waitingRoom: Array.from(waiting.values()),
-        });
+        broadcastRoomState(sessionId);
       }
     });
     }

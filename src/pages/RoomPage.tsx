@@ -18,6 +18,7 @@ import {
   Users,
   Video,
   VideoOff,
+  Volume2,
   VolumeX,
 } from 'lucide-react';
 import { Emoji } from '../components/Emoji';
@@ -189,7 +190,7 @@ export function RoomPage() {
   // Real video: connect via LiveKit when configured, or direct P2P WebRTC over /ws otherwise.
   const video = useRoomVideo({
     sessionId: activeSessionId,
-    enabled: Boolean(session && myParticipant && !amWaiting),
+    enabled: Boolean(session && myParticipant && !amWaiting && !declinedMessage && !state?.endedForAll),
     audioOnly: dataSaver,
     apiFetch,
     clientId,
@@ -225,7 +226,7 @@ export function RoomPage() {
     } else {
       videoEl.srcObject = null;
     }
-  }, [activeVideoStream, camOn, screenSharing]);
+  }, [activeVideoStream, camOn, screenSharing, myParticipant?.clientId]);
 
   // Real Web Audio volume meter when mic is enabled so Sun Yellow speaker ring responds to voice
   useEffect(() => {
@@ -269,6 +270,69 @@ export function RoomPage() {
       ctx?.close().catch(() => {});
     };
   }, [micOn, emit]);
+
+  // Switching off: other people stop getting it first, so they never see a black picture.
+  const { unpublish } = video;
+  const stopCamera = useCallback(async () => {
+    const gone = unpublish('camera');
+    cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
+    cameraStreamRef.current = null;
+    if (!screenStreamRef.current) setActiveVideoStream(null);
+    setCamOn(false);
+    emit('room:media_state', { camOn: false });
+    await gone;
+  }, [unpublish, emit]);
+
+  const stopMic = useCallback(async () => {
+    const gone = unpublish('microphone');
+    audioStreamRef.current?.getTracks().forEach((t) => t.stop());
+    audioStreamRef.current = null;
+    setMicOn(false);
+    emit('room:media_state', { micOn: false, speaking: false });
+    await gone;
+  }, [unpublish, emit]);
+
+  const stopScreen = useCallback(async () => {
+    const gone = unpublish('screen');
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+    setActiveVideoStream(cameraStreamRef.current);
+    setScreenSharing(false);
+    emit('room:media_state', { screenSharing: false });
+    await gone;
+  }, [unpublish, emit]);
+
+  // Null while a lost connection is coming back: we do not know yet, so keep everything as it is.
+  const maySpeak: boolean | null =
+    !user || accessDenied || declinedMessage || state?.endedForAll || amWaiting || video.status === 'elsewhere'
+      ? false
+      : (myParticipant?.isSpeaker ?? null);
+  const mutedByHost = Boolean(myParticipant?.mutedByHost);
+
+  // Follow the host: muted, sent back to the viewers, removed or session ended also means our own devices go off.
+  useEffect(() => {
+    if (maySpeak === false && (micOn || camOn || screenSharing || sharedSlideUrl)) {
+      if (micOn) void stopMic();
+      if (camOn) void stopCamera();
+      if (screenSharing) void stopScreen();
+      setSharedSlideUrl(null);
+      if (myParticipant && !myParticipant.isSpeaker) {
+        pushToast('You are a viewer now, so you stopped sharing. Raise your hand to speak again.', 'info');
+      }
+    } else if (mutedByHost && micOn) {
+      void stopMic();
+      pushToast('You were muted by the host.', 'info');
+    }
+  }, [
+    maySpeak, mutedByHost, micOn, camOn, screenSharing, sharedSlideUrl, myParticipant, stopMic, stopCamera, stopScreen, pushToast,
+  ]);
+
+  // Coming back after a lost connection gives us a new seat: tell everyone what we are still sharing.
+  useEffect(() => {
+    if (maySpeak && (micOn || camOn || screenSharing || sharedSlideUrl)) {
+      emit('room:media_state', { micOn, camOn, screenSharing, sharedSlideUrl });
+    }
+  }, [myParticipant?.clientId]);
 
   // Toggle Camera independently with relaxed constraints & fallback
   const toggleCamera = useCallback(async () => {
@@ -324,16 +388,9 @@ export function RoomPage() {
         setMediaStarting(null);
       }
     } else {
-      await video.unpublish('camera');
-      cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
-      cameraStreamRef.current = null;
-      if (!screenSharing) {
-        setActiveVideoStream(null);
-      }
-      setCamOn(false);
-      emit('room:media_state', { camOn: false });
+      await stopCamera();
     }
-  }, [camOn, screenSharing, dataSaver, myParticipant?.isSpeaker, emit, pushToast, video]);
+  }, [camOn, screenSharing, dataSaver, myParticipant?.isSpeaker, emit, pushToast, video, stopCamera]);
 
   // Toggle Microphone independently of Camera
   const toggleMic = useCallback(async () => {
@@ -346,8 +403,9 @@ export function RoomPage() {
       return;
     }
     setMediaNotice(null);
-    const next = !micOn;
-    if (next) {
+    if (micOn) {
+      await stopMic();
+    } else {
       const existingTracks = audioStreamRef.current?.getAudioTracks() ?? [];
       if (existingTracks.length === 0 || existingTracks.every((t) => t.readyState === 'ended')) {
         if (!navigator.mediaDevices?.getUserMedia) {
@@ -384,14 +442,10 @@ export function RoomPage() {
           t.enabled = true;
         });
       }
-    } else {
-      await video.unpublish('microphone');
-      audioStreamRef.current?.getTracks().forEach((t) => t.stop());
-      audioStreamRef.current = null;
+      setMicOn(true);
+      emit('room:media_state', { micOn: true, speaking: false });
     }
-    setMicOn(next);
-    emit('room:media_state', { micOn: next, speaking: false });
-  }, [micOn, myParticipant?.isSpeaker, myParticipant?.mutedByHost, emit, pushToast, video]);
+  }, [micOn, myParticipant?.isSpeaker, myParticipant?.mutedByHost, emit, pushToast, video, stopMic]);
 
   const handlePickSlideImage = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -467,13 +521,7 @@ export function RoomPage() {
         screenStreamRef.current?.getTracks().forEach((t) => t.stop());
         screenStreamRef.current = display;
         setActiveVideoStream(display);
-        display.getVideoTracks()[0].onended = () => {
-          void video.unpublish('screen');
-          screenStreamRef.current = null;
-          setScreenSharing(false);
-          setActiveVideoStream(cameraStreamRef.current);
-          emit('room:media_state', { screenSharing: false });
-        };
+        display.getVideoTracks()[0].onended = () => void stopScreen();
         setScreenSharing(true);
         emit('room:media_state', { screenSharing: true });
       } catch (err) {
@@ -509,14 +557,9 @@ export function RoomPage() {
         setMediaStarting(null);
       }
     } else {
-      await video.unpublish('screen');
-      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current = null;
-      setActiveVideoStream(cameraStreamRef.current);
-      setScreenSharing(false);
-      emit('room:media_state', { screenSharing: false });
+      await stopScreen();
     }
-  }, [screenSharing, sharedSlideUrl, myParticipant?.isSpeaker, emit, pushToast, video]);
+  }, [screenSharing, sharedSlideUrl, myParticipant?.isSpeaker, emit, pushToast, video, stopScreen]);
 
   const toggleRaiseHand = useCallback(() => {
     if (!myParticipant) return;
@@ -923,6 +966,17 @@ export function RoomPage() {
             sidePanel === 'none' ? 'lg:col-span-12' : 'lg:col-span-8'
           } flex flex-col gap-3`}
         >
+          {/* Any click on the page starts the sound (see useRoomVideo), so the button needs no handler. */}
+          {video.soundBlocked && (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center justify-center gap-2 self-center rounded-full bg-sun-yellow px-6 text-sm font-semibold text-night-forest"
+            >
+              <Volume2 className="h-5 w-5" />
+              <span>Tap to turn the sound on</span>
+            </button>
+          )}
+
           <div
             {...doubleTapHandlers}
             className="relative select-none"
@@ -1045,7 +1099,7 @@ export function RoomPage() {
             </div>
           )}
 
-          {video.status !== 'idle' && video.status !== 'connected' && (
+          {video.status !== 'idle' && (video.status !== 'connected' || video.message) && (
             <p
               role="status"
               className="rounded-xl border border-border bg-surface px-4 py-2 text-xs text-muted"

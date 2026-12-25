@@ -12,6 +12,8 @@ import type {
 import { allowBurst, MAX_FLOATING } from '../shared/reactions';
 import { useKabmeet } from '../context/KabmeetContext';
 
+const MAX_EARLY_SIGNALS = 500;
+
 export interface FloatingHeart {
   id: string;
   emoji: string;
@@ -41,6 +43,8 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
   const pendingQueueRef = useRef<Array<{ event: string; payload: Record<string, unknown> }>>([]);
   const sendingTimerRef = useRef<number | null>(null);
   const signalHandlerRef = useRef<((msg: RtcSignalMessage) => void) | null>(null);
+  /** Video signals that arrive before the room's video is ready. Dropping them left that pair of people without video. */
+  const earlySignalsRef = useRef<RtcSignalMessage[]>([]);
   const [connected, setConnected] = useState(false);
   const [queuedCount, setQueuedCount] = useState(0);
   const [sendingChat, setSendingChat] = useState(false);
@@ -217,12 +221,30 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
               participants: RoomParticipant[];
               waitingRoom: WaitingGuest[];
             };
+            setState((prev) => {
+              if (!prev) return prev;
+              // No sharedSlideUrl means "still the slide you have": the image is not sent again.
+              const slides = new Map(prev.participants.map((p) => [p.clientId, p.sharedSlideUrl]));
+              return {
+                ...prev,
+                participants: roomPayload.participants.map((p) =>
+                  p.sharedSlideUrl === undefined ? { ...p, sharedSlideUrl: slides.get(p.clientId) } : p,
+                ),
+                waitingRoom: roomPayload.waitingRoom,
+              };
+            });
+            break;
+          }
+          case 'room:peer': {
+            const { clientId: peerId, change } = payload as unknown as {
+              clientId: string;
+              change: Partial<RoomParticipant>;
+            };
             setState((prev) =>
               prev
                 ? {
                     ...prev,
-                    participants: roomPayload.participants,
-                    waitingRoom: roomPayload.waitingRoom,
+                    participants: prev.participants.map((p) => (p.clientId === peerId ? { ...p, ...change } : p)),
                   }
                 : prev,
             );
@@ -270,7 +292,9 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
             break;
           }
           case 'rtc:signal': {
-            signalHandlerRef.current?.(payload as unknown as RtcSignalMessage);
+            const signal = payload as unknown as RtcSignalMessage;
+            if (signalHandlerRef.current) signalHandlerRef.current(signal);
+            else if (earlySignalsRef.current.length < MAX_EARLY_SIGNALS) earlySignalsRef.current.push(signal);
             break;
           }
           case 'notification:new': {
@@ -314,8 +338,12 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (sendingTimerRef.current) window.clearTimeout(sendingTimerRef.current);
       pendingQueueRef.current = [];
+      earlySignalsRef.current = [];
       wsRef.current?.close();
       wsRef.current = null;
+      // The closed socket's onclose is ignored, so say it here. Pages send room:join when `connected` turns true;
+      // if it stayed true while the socket was replaced (sign-in loading), the join was lost on a direct link.
+      setConnected(false);
     };
   }, [sessionId, signedIn, pushToast, monitor]);
 
@@ -366,6 +394,7 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
   const clearDeclined = useCallback(() => setDeclinedMessage(null), []);
   const setSignalHandler = useCallback((handler: ((msg: RtcSignalMessage) => void) | null) => {
     signalHandlerRef.current = handler;
+    if (handler) earlySignalsRef.current.splice(0).forEach(handler);
   }, []);
 
   return {
