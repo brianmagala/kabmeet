@@ -99,6 +99,15 @@ const KabmeetContext = createContext<KabmeetContextValue | null>(null);
 const THEME_KEY = 'kabmeet-theme';
 const DATA_SAVER_KEY = 'kabmeet-data-saver';
 
+/** A choice kept on this device. Null when there is none, or when the browser blocks storage. */
+function savedPreference(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 export function useKabmeet(): KabmeetContextValue {
   const ctx = useContext(KabmeetContext);
   if (!ctx) {
@@ -129,9 +138,9 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
   const [adminConfigured, setAdminConfigured] = useState<boolean>(true);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
 
-  const [theme, setTheme] = useState<ThemeMode>('light');
-  const [explicitTheme, setExplicitTheme] = useState<boolean>(false);
-  const [dataSaver, setDataSaver] = useState<boolean>(false);
+  // Dark unless this device chose light. Read before the first paint, so a saved choice is never replaced.
+  const [theme, setTheme] = useState<ThemeMode>(() => (savedPreference(THEME_KEY) === 'light' ? 'light' : 'dark'));
+  const [dataSaver, setDataSaver] = useState<boolean>(() => savedPreference(DATA_SAVER_KEY) === 'true');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [siteFooter, setSiteFooter] = useState<SiteFooterConfig>({
     tagline:
@@ -276,29 +285,6 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
     };
   }, [apiFetch]);
 
-  // Hydrate theme & data saver preferences
-  useEffect(() => {
-    try {
-      const savedTheme = window.localStorage.getItem(THEME_KEY);
-      if (savedTheme === 'light' || savedTheme === 'dark') {
-        setTheme(savedTheme);
-        setExplicitTheme(true);
-      }
-      if (window.localStorage.getItem(DATA_SAVER_KEY) === 'true') {
-        setDataSaver(true);
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-  }, []);
-
-  // Watch and Room default to dark unless the user manually toggled
-  useEffect(() => {
-    if (!explicitTheme) {
-      setTheme(route === 'watch' || route === 'room' ? 'dark' : 'light');
-    }
-  }, [route, explicitTheme]);
-
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
@@ -313,7 +299,6 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
   }, [dataSaver]);
 
   const toggleTheme = useCallback(() => {
-    setExplicitTheme(true);
     setTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
       try {

@@ -1,8 +1,11 @@
+import { PageHero } from '../components/ui';
+
 export function DeviceCheckPage() {
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-      <h1 className="font-display text-3xl font-bold uppercase tracking-wide">Device check</h1>
-      <p className="mt-2 text-sm text-muted">Test your camera, microphone and connection.</p>
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+      <PageHero prompt="check --camera --connection" title="Camera and connection check">
+        See if this device can send and receive video before a class starts.
+      </PageHero>
     </div>
   );
 }
