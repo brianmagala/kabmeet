@@ -205,7 +205,7 @@ export function ChatPanel({ state, connected, queuedCount, sendingChat, emit, is
         <div
           role="group"
           aria-label="Stickers"
-          className="mt-2 grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-background p-2 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4"
+          className="mt-2 grid max-h-64 shrink-0 grid-cols-3 gap-1.5 overflow-y-auto overscroll-contain rounded-xl border border-border bg-background p-2 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4"
         >
           {STICKERS.map((st) => (
             <button
