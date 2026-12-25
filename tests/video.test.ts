@@ -381,6 +381,36 @@ describe('video tokens (video configured)', () => {
     [hostSocket, viewerSocket, lateSocket].forEach((s) => s.close());
   });
 
+  test('a class that arrives together gets a few lists, not one for each person, and a slide shared meanwhile', async () => {
+    const student = await register(server.base, 'arrives@kab.ac.ug');
+    const open = { title: 'Everyone at once', description: 'A whole class arrives.', communitySlug: 'kab-ai', mode: 'ROOM', startNow: true, requireApproval: false };
+    const id = (await call(server.base, 'POST', '/api/sessions', open, adminToken)).json.session.id;
+    const tabs = Array.from({ length: 20 }, () => new RoomSocket(server.base, id, student.token));
+    const hostSocket = new RoomSocket(server.base, id, adminToken);
+    const everyone = [...tabs, hostSocket];
+    sockets.push(...everyone);
+    await Promise.all(everyone.map((s) => s.ready()));
+    const from = tabs[0].inbox.length;
+
+    // The host comes back in the middle of it and is still sharing a slide.
+    const slide = `data:image/jpeg;base64,${'C'.repeat(1000)}`;
+    tabs.slice(0, 10).forEach((s) => s.send('room:join'));
+    hostSocket.send('room:join');
+    hostSocket.send('room:media_state', { sharedSlideUrl: slide });
+    tabs.slice(10).forEach((s) => s.send('room:join'));
+    for (const s of everyone) {
+      await s.waitForRoom((r) => everyone.every((x) => r.participants.some((p) => p.clientId === x.clientId)));
+      await s.waitForRoom((r) => r.participants.some((p) => p.clientId === hostSocket.clientId && p.sharedSlideUrl === slide));
+    }
+    const lists = tabs[0].inbox.slice(from).filter((m) => m.event === 'room:state').length;
+    assert.ok(lists < 10, `21 people joined together and each of them got ${lists} lists`);
+
+    // The same when they leave: the ones who stay end up with the right list.
+    tabs.slice(0, 15).forEach((s) => s.close());
+    await hostSocket.waitForRoom((r) => r.participants.length === 6);
+    everyone.forEach((s) => s.close());
+  });
+
   test('only the session organizer can accept or decline viewers, and declined viewers stay out', async () => {
     const otherHost = await register(server.base, 'otherhost@kab.ac.ug');
     const promote = await call(

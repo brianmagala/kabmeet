@@ -223,6 +223,7 @@ function shareViewerCount(sessionId: string): void {
  * `sharedSlideUrl`, and browsers keep the slide they got from session:init or room:peer. Null means not sharing.
  */
 function broadcastRoomState(sessionId: string): void {
+  if (comingAndGoing.has(sessionId)) comingAndGoing.set(sessionId, false); // this list has everyone who just came or left
   const waiting = waitingList(sessionId);
   const door = { organizerHere: organizerHere(sessionId), waitingCount: waiting.length, participants: [] };
   const participants = Array.from(getRoomParticipants(sessionId).values(), (p) => ({
@@ -239,11 +240,35 @@ function broadcastRoomState(sessionId: string): void {
   }
 }
 
+const ARRIVALS_GAP_MS = 100;
+/** Sessions whose list went out less than ARRIVALS_GAP_MS ago, and whether someone came or left since then. */
+const comingAndGoing = new Map<string, boolean>();
+
+/**
+ * Someone came, left or asks to come in: tell everyone at once, and then at most ten times a second. When a class
+ * of 100 arrives together, or comes back after a Wi-Fi drop, each of them gets a few lists instead of a hundred.
+ */
+function broadcastComingAndGoing(sessionId: string): void {
+  if (comingAndGoing.has(sessionId)) {
+    comingAndGoing.set(sessionId, true);
+    return;
+  }
+  comingAndGoing.set(sessionId, false);
+  setTimeout(() => {
+    const more = comingAndGoing.get(sessionId);
+    comingAndGoing.delete(sessionId);
+    if (more) broadcastComingAndGoing(sessionId);
+  }, ARRIVALS_GAP_MS).unref();
+  broadcastRoomState(sessionId);
+}
+
 /**
  * One person's own change: talking, microphone, camera, raised hand or slide. These happen all the time, and
  * sending the whole list for each one used more data in a room of 100 than the video did.
  */
 function broadcastRoomPeer(sessionId: string, clientId: string, change: Partial<RoomParticipant>): void {
+  // The list has no slides in it, so everyone must know the person before their slide arrives.
+  if (change.sharedSlideUrl && comingAndGoing.get(sessionId)) broadcastRoomState(sessionId);
   broadcastToSession(sessionId, 'room:peer', { clientId, change });
 }
 
@@ -490,7 +515,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         syncPresence(meta);
         send(meta, 'auth:ok', { userId: next?.id ?? null });
         shareViewerCount(sessionId);
-        broadcastRoomState(sessionId);
+        broadcastComingAndGoing(sessionId);
         return;
       }
 
@@ -761,7 +786,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       // Room participation, waiting room & raise-hand speaker flow
       if (event === 'room:join') {
         if (meta.entry === 'in') {
-          if (takeSeat(meta, payload)) broadcastRoomState(sessionId);
+          if (takeSeat(meta, payload)) broadcastComingAndGoing(sessionId);
           return;
         }
         // An earlier "no" stands until the person asks again themselves. A reload does not ask.
@@ -782,7 +807,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           before,
         });
         if (isNew && !organizerHere(sessionId)) notifyJoinRequest(sess, actor.fullName);
-        broadcastRoomState(sessionId);
+        broadcastComingAndGoing(sessionId);
         return;
       }
 
@@ -1036,7 +1061,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       const hadSeat = getRoomParticipants(sessionId).delete(meta.clientId);
       const hadRequest = getWaitingMap(sessionId).delete(meta.clientId);
       shareViewerCount(sessionId);
-      if (hadSeat || hadRequest || wasOrganizer) broadcastRoomState(sessionId);
+      if (hadSeat || hadRequest || wasOrganizer) broadcastComingAndGoing(sessionId);
     });
     }
   });
