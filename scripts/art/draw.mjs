@@ -1,6 +1,6 @@
 // The pencils: colours, outlined shapes, shading, lines and letters. Everything returns a piece of SVG as text.
 import { readFileSync } from 'node:fs';
-import { edge, shapesOf } from './cut.mjs';
+import { boundsOf, edge, shapesOf } from './cut.mjs';
 import { joinNumbers, shortPath } from './path.mjs';
 
 export const C = {
@@ -17,16 +17,19 @@ export const C = {
 };
 
 /* ---- Names inside one picture. Two pictures on one page must not share them. ---- */
-let prefix = 'k';
+let prefix = '';
 let count = 0;
 /** Call this before you draw a new picture. */
 export function begin(id) {
   let h = 7;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  prefix = `k${h.toString(36)}`;
+  prefix = `k${(h % 36 ** 4).toString(36).padStart(4, '0')}`;
   count = 0;
 }
-export const newId = () => `${prefix}${(count++).toString(36)}`;
+export function newId() {
+  if (!prefix) throw new Error('call begin(id) first; a piece of a drawing that is made only once must be a function');
+  return `${prefix}${(count++).toString(36)}`;
+}
 
 /* ---- Shapes ---- */
 const attrs = (o) => Object.entries(o).map(([k, v]) => ` ${k}="${typeof v === 'number' ? joinNumbers([v], 2) : v}"`).join('');
@@ -108,19 +111,42 @@ const INK = `stroke="${C.ink}" stroke-width="5" stroke-linejoin="round" stroke-l
 /** For pictures without a paper edge (moving pictures, emotes): the same outline for everything inside. */
 export const inked = (art, width = 5) => `<g ${width === 5 ? INK : INK.replace('width="5"', `width="${width}"`)}>${art}</g>`;
 
+/** Moves and sizes a drawing so that it fills the picture, with room for the paper edge and the shadow. */
+function fit(art, size, edgeWidth, most) {
+  const [x0, y0, x1, y1] = boundsOf(shapesOf(inked(art)));
+  const room = size - 2 * edgeWidth - 4;
+  const k = Math.min(most, room / (x1 - x0), (room - 4) / (y1 - y0));
+  return put(art, { x: size / 2 - (k * (x0 + x1)) / 2, y: size / 2 - 2 - (k * (y0 + y1)) / 2, size: Math.round(k * 1000) / 1000 });
+}
+
 /** A die-cut sticker: soft shadow, white paper edge, a strong line around the whole figure, then the figure. */
-export function sticker(art, { size = 256, border = 8, halo = 2, close = 13 } = {}) {
-  const shapes = shapesOf(inked(art));
+export function sticker(art, { size = 256, border = 8, halo = 2, close = 13, most = 1.12 } = {}) {
+  const placed = fit(art, size, border + halo, most);
+  const shapes = shapesOf(inked(placed));
   const id = newId();
-  const ink = edge(shapes, { grow: halo, close: 2.5, size, digits: 0, tolerance: 0.55 });
-  const paper = edge(shapes, { grow: halo + border, close, size, digits: 0, tolerance: 0.7 });
+  const ink = edge(shapes, { grow: halo, close: 2.5, size, digits: 0, tolerance: 0.65 });
+  const paper = edge(shapes, { grow: halo + border, close, size, digits: 0, tolerance: 0.75 });
   return tidy(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">` +
-      `<g fill="${C.ink}" opacity=".14"><use href="#${id}" y="6"/></g><g fill="${C.ink}" opacity=".18"><use href="#${id}" y="3"/></g>` +
+      `<g fill="${C.ink}" opacity=".16"><use href="#${id}" y="5"/></g><g fill="${C.ink}" opacity=".2"><use href="#${id}" y="2.5"/></g>` +
       `<g fill="${C.paper}"><path id="${id}" d="${paper}"/></g>` +
-      `<path d="${ink}" fill="${C.ink}"/>${inked(art)}</svg>`,
+      `<path d="${ink}" fill="${C.ink}"/>${inked(placed)}</svg>`,
   );
 }
+
+/**
+ * An emote: the drawing alone, cut out with a strong line and a thin light edge, to be read at 24 px beside words.
+ */
+export function emote(art, { size = 128, border = 3.5, halo = 2, width = 8 } = {}) {
+  const placed = fit(art, size, border + halo - 2, 9);
+  const shapes = shapesOf(inked(placed, width));
+  const ink = edge(shapes, { grow: halo, close: 2.5, size, digits: 0, tolerance: 0.6 });
+  const rim = edge(shapes, { grow: halo + border, close: 6, size, digits: 0, tolerance: 0.7 });
+  return tidy(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}"><path d="${rim}" fill="${C.paper}"/><path d="${ink}" fill="${C.ink}"/>${inked(placed, width)}</svg>`);
+}
+
+/** "#00e676" as "#0e7": nobody sees the difference, and a picture names about seventy colours. The outline keeps its own. */
+const shortColour = (v) => (v === C.ink ? v : v.replace(/^#([0-9a-f]{6})$/, (_, h) => `#${[0, 2, 4].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) / 17).toString(16)).join('')}`));
 
 /** The same picture in fewer bytes: short numbers, and no attribute that the parent already gives. */
 export function tidy(svg) {
@@ -141,7 +167,7 @@ export function tidy(svg) {
           own[k] = v;
           if (tag === 'clipPath') continue;
         }
-        out += ` ${k}="${k === 'd' ? shortPath(v) : v}"`;
+        out += ` ${k}="${k === 'd' ? shortPath(v) : shortColour(v)}"`;
       }
       if (!closed) stack.push(own);
       return `<${tag}${out}${closed}>`;

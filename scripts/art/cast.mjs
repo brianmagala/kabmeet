@@ -81,9 +81,9 @@ const DUCK = {
 };
 const DUCK_BROWS = { up: 'M-26-66C-22-73-13-74-8-70M22-70C27-75 36-74 40-68', flat: 'M-28-62H-6M20-62H42', worry: 'M-28-62C-22-65-14-70-10-73M22-73C28-70 36-65 40-63', angry: 'M-28-70C-22-68-12-63-6-58M20-58C26-63 36-68 42-70' };
 const DUCK_BEAKS = {
-  smile: solid('M-16-20C-14-31 0-34 9-34C20-34 34-30 36-20C38-9 24-4 10-4C-4-4-18-9-16-20Z', D.beak, flat('M-20-16C-6-10 26-10 40-17L38 0H-18Z', D.beakDark) + line('M-6-26C0-29 8-30 14-29', '#ffb985', 4)) + line('M-15-19C-4-12 24-12 35-19', C.ink, 4),
-  flat: solid('M-15-20C-14-31 0-34 9-34C20-34 33-30 35-20C36-10 24-7 10-7C-4-7-16-10-15-20Z', D.beak, flat('M-20-17H40L38 0H-18Z', D.beakDark) + line('M-6-26C0-29 8-30 14-29', '#ffb985', 4)) + line('M-14-18H34', C.ink, 4),
-  open: solid('M-13-20C-12-4 0 6 10 6C22 6 32-4 33-20Z', '#7c1b2b', oval(10, 2, 13, 9, '#ff7886')) + solid('M-16-19C-14-31 0-35 9-35C20-35 34-31 36-19C24-13-4-13-16-19Z', D.beak, line('M-6-27C0-30 8-31 14-30', '#ffb985', 4)),
+  smile: () => solid('M-16-20C-14-31 0-34 9-34C20-34 34-30 36-20C38-9 24-4 10-4C-4-4-18-9-16-20Z', D.beak, flat('M-20-16C-6-10 26-10 40-17L38 0H-18Z', D.beakDark) + line('M-6-26C0-29 8-30 14-29', '#ffb985', 4)) + line('M-15-19C-4-12 24-12 35-19', C.ink, 4),
+  flat: () => solid('M-15-20C-14-31 0-34 9-34C20-34 33-30 35-20C36-10 24-7 10-7C-4-7-16-10-15-20Z', D.beak, flat('M-20-17H40L38 0H-18Z', D.beakDark) + line('M-6-26C0-29 8-30 14-29', '#ffb985', 4)) + line('M-14-18H34', C.ink, 4),
+  open: () => solid('M-13-20C-12-4 0 6 10 6C22 6 32-4 33-20Z', '#7c1b2b', oval(10, 2, 13, 9, '#ff7886')) + solid('M-16-19C-14-31 0-35 9-35C20-35 34-31 36-19C24-13-4-13-16-19Z', D.beak, line('M-6-27C0-30 8-31 14-30', '#ffb985', 4)),
 };
 /** The rubber duck. 0,0 is its middle; about 150 wide and 160 high. */
 export function duckParts({ mood = 'calm', eyes, look, head = {}, wear = '', extra = '' } = {}) {
@@ -99,7 +99,7 @@ export function duckParts({ mood = 'calm', eyes, look, head = {}, wear = '', ext
       solid('M-44-46C-44-76-20-94 6-94C34-94 58-76 58-46C58-16 34 2 6 2C-22 2-44-16-44-46Z', D.base, flat('M64-60C58-20 20-4-50-20V10H64Z', D.dark) + line('M-32-58C-29-72-18-81-6-83', D.light, 8) + flat('M-4-92C-8-104 4-110 12-104L8-90Z', D.base)) +
       (kind === 'none' ? '' : eye(kind, { ...o, x: -16, y: -46, s: 1 }) + eye(kind, { ...o, x: 30, y: -46, s: -1 })) +
       oval(-32, -26, 8, 5, '#ff9d5c', { ...off, opacity: 0.7 }) + oval(48, -26, 6, 5, '#ff9d5c', { ...off, opacity: 0.7 }) +
-      (brows ? line(DUCK_BROWS[brows], C.ink, 5.5) : '') + DUCK_BEAKS[mouth] + wear),
+      (brows ? line(DUCK_BROWS[brows], C.ink, 5.5) : '') + DUCK_BEAKS[mouth]() + wear),
     extra,
   };
 }
@@ -131,9 +131,9 @@ export const bug = (o = {}) => put(Object.values(bugParts(o)).join(''), { x: o.x
 const T = { base: '#fff4e0', dark: '#e2c8a2', horn: '#a98a68', hornDark: '#735741', inner: '#ffb7a8', muzzle: '#f7d9b8', coat: '#2f63c9', coatDark: '#1c3f8c', coatLight: '#6a97ee' };
 const GOAT = { sure: ['half', [0.3, 0], 'smirk'], happy: ['up', 0, 'open'], stern: ['angry', [0.2, 0.2], 'flat'], shocked: ['wide', [0, 0], 'open'], chewing: ['half', [0.6, -0.2], 'chew'], teaching: ['open', [0.6, 0.1], 'open'], calm: ['down', 0, 'smirk'], sad: ['wet', [0, 0], 'flat'], love: ['heart', 0, 'smirk'], cool: ['none', 0, 'smirk'] };
 const GOAT_MOUTH = {
-  smirk: line('M-12-14C-4-7 8-8 15-18M0-25V-14', C.ink, 4.5), flat: line('M-12-11H12M0-25V-12', C.ink, 4.5),
-  open: solid('M-13-15H13C13-2 7 4 0 4C-7 4-13-2-13-15Z', '#7c1b2b', oval(0, 2, 8, 6, '#ff7886')) + line('M0-25V-15', C.ink, 4.5),
-  chew: line('M-14-12C-6-4 0-14 6-10C12-6 16-10 18-14M0-25V-12', C.ink, 4.5),
+  smirk: () => line('M-12-14C-4-7 8-8 15-18M0-25V-14', C.ink, 4.5), flat: () => line('M-12-11H12M0-25V-12', C.ink, 4.5),
+  open: () => solid('M-13-15H13C13-2 7 4 0 4C-7 4-13-2-13-15Z', '#7c1b2b', oval(0, 2, 8, 6, '#ff7886')) + line('M0-25V-15', C.ink, 4.5),
+  chew: () => line('M-14-12C-6-4 0-14 6-10C12-6 16-10 18-14M0-25V-12', C.ink, 4.5),
 };
 const sleeve = { base: T.coat, dark: T.coatDark, light: T.coatLight };
 /** The goat. 0,0 is the neck; about 230 high. left, right: arms { to, via, hand }, hooves by default. */
@@ -161,7 +161,7 @@ export function goatParts({ mood = 'sure', head = {}, body = true, glasses = tru
       solid('M0-98C24-98 38-86 38-66C38-48 34-34 30-22C26-4 14 6 0 6C-14 6-26-4-30-22C-34-34-38-48-38-66C-38-86-24-98 0-98Z', T.base, flat('M44-90C40-30 20-6-20 8L44 14Z', T.dark) + oval(0, -13, 27, 21, T.muzzle) + oval(-8, -27, 3.4, 2.6, C.ink) + oval(8, -27, 3.4, 2.6, C.ink)) +
       solid('M-18-92C-22-104-8-112 0-106C8-112 22-104 18-92C14-80 6-86 2-78C-4-86-14-80-18-92Z', T.base, flat('M4-104C16-108 22-100 18-92C14-82 8-86 4-80Z', T.dark)) +
       (kind === 'none' ? '' : eye(kind, { ...o, x: -17, y: -57, s: 1 }) + eye(kind, { ...o, x: 17, y: -57, s: -1 })) +
-      (glasses ? line('M-34-57a17 17 0 1 0 34 0a17 17 0 1 0-34 0M0-57a17 17 0 1 0 34 0a17 17 0 1 0-34 0', C.ink, 5.5) : '') + GOAT_MOUTH[mouth] + wear),
+      (glasses ? line('M-34-57a17 17 0 1 0 34 0a17 17 0 1 0-34 0M0-57a17 17 0 1 0 34 0a17 17 0 1 0-34 0', C.ink, 5.5) : '') + GOAT_MOUTH[mouth]() + wear),
     front: arms(all.filter((a) => !a.behind), hold),
   };
 }

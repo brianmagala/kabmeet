@@ -64,6 +64,22 @@ export function shapesOf(svg) {
   return shapes;
 }
 
+/** The box around shapes, with their lines: [left, top, right, bottom]. */
+export function boundsOf(shapes) {
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const { half, lines } of shapes) {
+    for (const { pts } of lines) {
+      for (const [x, y] of pts) {
+        b[0] = Math.min(b[0], x - half);
+        b[1] = Math.min(b[1], y - half);
+        b[2] = Math.max(b[2], x + half);
+        b[3] = Math.max(b[3], y + half);
+      }
+    }
+  }
+  return b;
+}
+
 /** A grid with the distance from each point to the nearest ink. */
 function distances(shapes, box, reach) {
   const { x0, y0, w, h } = box;

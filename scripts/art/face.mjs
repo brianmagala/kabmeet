@@ -66,7 +66,7 @@ const MOUTHS = {
   none: () => '',
 };
 export const THING_MOODS = {
-  happy: ['open', 'smile', [0.2, 0.1]], glad: ['up', 'grin'], excited: ['star', 'big'], laughing: ['squeeze', 'big', 0, 'laugh'], love: ['heart', 'grin'], calm: ['down', 'smile'], proud: ['down', 'smirk', 0, 'up'],
+  happy: ['open', 'smile', [0.2, 0.1]], glad: ['up', 'grin'], excited: ['star', 'big'], laughing: ['squeeze', 'big', 0, 'up', 'laugh'], love: ['heart', 'grin'], calm: ['down', 'smile'], proud: ['down', 'smirk', 0, 'up'],
   wink: [['open', 'up'], 'smirk'], sad: ['wet', 'frown', 0, 'worry'], crying: ['down', 'shout', 0, 'worry', 'tears'], angry: ['angry', 'teeth', 0, 'angry'], furious: ['angry', 'shout', 0, 'angry'], nervous: ['open', 'wave', [-0.9, 0.2], 'worry', 'sweat'],
   shocked: ['wide', 'o', 0, 'up'], panic: ['wide', 'shout', 0, 'worry', 'sweat'], tired: ['tired', 'flat', [0, 0.4]], asleep: ['down', 'o'], dead: ['cross', 'tongue'], sick: ['spiral', 'wave', 0, 'worry'], smug: ['half', 'smirk', [0.6, 0]], bored: ['half', 'flat', [0.5, 0.2]], stern: ['angry', 'flat', 0, 'angry'],
   suspicious: ['half', 'frown', [0.8, 0]], begging: ['wet', 'wave', [0, -0.3], 'worry'], effort: ['squeeze', 'teeth', 0, 'angry'],

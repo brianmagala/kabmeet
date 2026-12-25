@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { WebSocket } from 'ws';
 import { BURSTS_PER_SECOND, MAX_FLOATING, QUICK_REACTIONS, REACTIONS, REACTION_GROUPS, allowBurst, isAllowedReaction } from '../src/shared/reactions';
+import { getSticker } from '../src/shared/stickers';
 import { friendlyName, greetingFor, nextSessionLine } from '../src/lib/microcopy';
 
 describe('reaction pack', () => {
@@ -41,6 +42,14 @@ describe('per-second limit', () => {
     assert.equal(allowBurst(stamps, t + 100), false);
     assert.equal(allowBurst(stamps, t + 999), false);
     assert.equal(allowBurst(stamps, t + 1000), true); // the first one has aged out
+  });
+});
+
+describe('stickers', () => {
+  test('unknown sticker ids are not accepted', () => {
+    assert.ok(getSticker('ship-it'));
+    assert.equal(getSticker('kab-heart'), undefined); // the old emoji stickers are gone
+    assert.equal(getSticker('../../etc/passwd'), undefined);
   });
 });
 

@@ -23,8 +23,8 @@ const feather = ([a, l, b = 0], w = 14) => {
     half: `M${at(0, 8)}Q${at(b * 0.4, -l * 0.5)} ${at(b + 0.5, -l + 3)}Q${at(w * 0.6 + b, -l * 0.86)} ${at(w * 0.3 + b * 0.8, -l * 0.62)}Z`,
   };
 };
-export function crown(kind = 'up', colours = [C.yellow, C.yellowDark]) {
-  const f = CROWNS[kind].map((v) => feather(v));
+export function crown(kind = 'up', { colours = [C.yellow, C.yellowDark], length = 1 } = {}) {
+  const f = CROWNS[kind].map(([a, l, b]) => feather([a, l * length, b]));
   return put(shape(f.map((v) => v.full).join(''), colours[0]) + flat(f.map((v) => v.half).join(''), colours[1]), { x: -4, y: -36 });
 }
 
@@ -133,22 +133,22 @@ const FX = {
   bags: line('M-33 27C-28 31-18 31-13 27M27 25C31 28 39 28 43 24', '#9b87b5', 4.5),
 };
 const FX_OVER = {
-  sweat: put(solid(drop, '#7fd3ff', flat('M-4 4C-4 8-2 10 0 11', '#fff') + oval(-3, 4, 2.4, 4, '#fff')), { x: -58, y: -22, turn: 14, size: 1.05 }),
-  tear: put(solid(drop, '#7fd3ff', oval(-3, 5, 2.4, 4, '#fff')), { x: -30, y: 34, size: 0.9 }),
-  laughTears: put(solid(drop, '#7fd3ff', oval(-3, 5, 2.4, 4, '#fff')), { x: -53, y: 12, turn: 58, size: 1.15 }) + put(solid(drop, '#7fd3ff', oval(-3, 5, 2.4, 4, '#fff')), { x: 66, y: 6, turn: -58, size: 1 }),
-  tears: solid('M-36 9C-44 26-60 36-58 58L-32 60C-30 40-14 24-12 12Z', '#7fd3ff', line('M-26 16C-32 30-44 38-46 58', '#d9f3ff', 5)) + solid('M28 8C36 18 60 30 62 52L78 48C80 26 58 14 48 6Z', '#7fd3ff', line('M40 10C50 20 68 28 71 48', '#d9f3ff', 5)),
-  drool: solid('M50 42C56 42 60 46 60 54C60 60 56 63 53 63C49 63 47 59 48 54Z', '#a9e2ff', ''),
+  sweat: () => put(solid(drop, '#7fd3ff', flat('M-4 4C-4 8-2 10 0 11', '#fff') + oval(-3, 4, 2.4, 4, '#fff')), { x: -58, y: -22, turn: 14, size: 1.05 }),
+  tear: () => put(solid(drop, '#7fd3ff', oval(-3, 5, 2.4, 4, '#fff')), { x: -30, y: 34, size: 0.9 }),
+  laughTears: () => put(solid(drop, '#7fd3ff', oval(-3, 5, 2.4, 4, '#fff')), { x: -53, y: 12, turn: 58, size: 1.15 }) + put(solid(drop, '#7fd3ff', oval(-3, 5, 2.4, 4, '#fff')), { x: 66, y: 6, turn: -58, size: 1 }),
+  tears: () => solid('M-36 9C-44 26-60 36-58 58L-32 60C-30 40-14 24-12 12Z', '#7fd3ff', line('M-26 16C-32 30-44 38-46 58', '#d9f3ff', 5)) + solid('M28 8C36 18 60 30 62 52L78 48C80 26 58 14 48 6Z', '#7fd3ff', line('M40 10C50 20 68 28 71 48', '#d9f3ff', 5)),
+  drool: () => solid('M50 42C56 42 60 46 60 54C60 60 56 63 53 63C49 63 47 59 48 54Z', '#a9e2ff', ''),
 };
 
 const WEAR = {
-  shades: solid('M-46-14C-30-18-8-18 6-10C20-18 38-18 56-12C58 2 52 20 38 20C24 20 16 12 12 0C8-2 4-2 1 0C-3 14-12 22-26 22C-42 22-48 4-46-14Z', '#14221f', flat('M-36-10L-22-11L-36 14C-41 8-42-2-41-10Z', '#3f6b62') + flat('M24-11L36-11L24 12C19 6 19-2 19-8Z', '#3f6b62') + flat('M-17-11L-12-11L-26 16L-31 16Z', '#3f6b62') + flat('M41-11L45-11L34 14L30 13Z', '#3f6b62')) + line('M-46-8L-56-12', C.ink, 7),
-  glasses: line('M-40 4a18 18 0 1 0 36 0a18 18 0 1 0-36 0M18 3a17 17 0 1 0 34 0a17 17 0 1 0-34 0M-4 0C2-6 12-6 18-1M-40 0L-56-6', C.ink, 6),
-  band: solid('M-57-22C-30-36 30-38 59-22L59-6C30-22-30-22-57-4Z', C.red, flat('M-60-12C-30-26 30-28 62-12L62 0L-60 0Z', C.redDark)),
-  phones: line('M-58 4C-66-72 66-74 61 4', C.ink, 17) + line('M-58 4C-66-72 66-74 61 4', '#31474d', 8) + solid('M-74-8C-74-18-52-20-52-8V24C-52 34-74 34-74 24Z', C.neon, flat('M-62-20H-50V40H-62Z', C.neonDark)) + solid('M55-8C55-18 73-18 73-8V20C73 30 55 30 55 20Z', C.neon, flat('M64-20H76V40H64Z', C.neonDark)),
+  shades: () => solid('M-46-14C-30-18-8-18 6-10C20-18 38-18 56-12C58 2 52 20 38 20C24 20 16 12 12 0C8-2 4-2 1 0C-3 14-12 22-26 22C-42 22-48 4-46-14Z', '#14221f', flat('M-36-10L-22-11L-36 14C-41 8-42-2-41-10Z', '#3f6b62') + flat('M24-11L36-11L24 12C19 6 19-2 19-8Z', '#3f6b62') + flat('M-17-11L-12-11L-26 16L-31 16Z', '#3f6b62') + flat('M41-11L45-11L34 14L30 13Z', '#3f6b62')) + line('M-46-8L-56-12', C.ink, 7),
+  glasses: () => line('M-40 4a18 18 0 1 0 36 0a18 18 0 1 0-36 0M18 3a17 17 0 1 0 34 0a17 17 0 1 0-34 0M-4 0C2-6 12-6 18-1M-40 0L-56-6', C.ink, 6),
+  band: () => solid('M-57-22C-30-36 30-38 59-22L59-6C30-22-30-22-57-4Z', C.red, flat('M-60-12C-30-26 30-28 62-12L62 0L-60 0Z', C.redDark)),
+  phones: () => line('M-58 4C-66-72 66-74 61 4', C.ink, 17) + line('M-58 4C-66-72 66-74 61 4', '#31474d', 8) + solid('M-74-8C-74-18-52-20-52-8V24C-52 34-74 34-74 24Z', C.neon, flat('M-62-20H-50V40H-62Z', C.neonDark)) + solid('M55-8C55-18 73-18 73-8V20C73 30 55 30 55 20Z', C.neon, flat('M64-20H76V40H64Z', C.neonDark)),
 };
 
 /** The head alone, 0,0 is its middle. Parts in drawing order, so that moving pictures can move each one. */
-export function headParts({ mood = 'calm', eyes, look, brows, beak: mouth, crown: hair, fx, wear, colours } = {}) {
+export function headParts({ mood = 'calm', eyes, look, brows, beak: mouth, crown: hair, fx, wear, feathers } = {}) {
   const m = { look: [0.25, 0.1], fx: [], wear: [], ...MOODS[mood], ...clean({ eyes, look, brows, beak: mouth, crown: hair, fx, wear }) };
   const [e1, e2] = [m.eyes].flat().length > 1 ? m.eyes : [m.eyes, m.eyes];
   const [b1, b2] = [m.brows].flat().length > 1 ? m.brows : [m.brows, m.brows];
@@ -161,12 +161,12 @@ export function headParts({ mood = 'calm', eyes, look, brows, beak: mouth, crown
     oval(-47, 24, 11, 7, C.red, { transform: 'rotate(-28 -47 24)' }) + oval(59, 20, 7, 6, C.red, { transform: 'rotate(28 59 20)' }));
   const skin = m.fx.includes('chill') ? '#bfe0f5' : m.fx.includes('heat') ? '#ffb1a5' : '#e3ecef';
   return {
-    crown: m.crown === 'none' ? '' : crown(m.crown, colours),
+    crown: m.crown === 'none' ? '' : crown(m.crown, feathers),
     skull,
     eyes: e1 === 'none' ? '' : eye(e1, { x: -25, y: 1, rx: 18, ry: 22, s: 1, look: m.look, skin }) + eye(e2, { x: 36, y: 0, rx: 16, ry: 21, s: -1, look: m.look, skin }),
     brows: browPair(b1, b2),
     beak: beak(m.beak),
-    over: m.fx.map((f) => FX_OVER[f] ?? '').join('') + m.wear.map((w) => WEAR[w]).join(''),
+    over: m.fx.map((f) => FX_OVER[f]?.() ?? '').join('') + m.wear.map((w) => WEAR[w]()).join(''),
   };
 }
 
@@ -250,11 +250,11 @@ export function craneParts({ head = {}, body = 'bust', legs = '', lean = 0, left
   const arms = [left && { from: [-42, 32], ...left }, right && { from: [42, 32], ...right }].filter(Boolean);
   const draw = (test) => arms.filter(test).map((a) => arm({ sleeve: cloth, ...a })).join('');
   const h = headParts(face);
-  const place = (art) => put(art, { x: head.x ?? 0, y: (head.y ?? 0) - 50, turn: head.tilt ?? 0, size: head.size ?? 1 });
+  const place = (art) => put(art, { x: head.x ?? 0, y: (head.y ?? 0) - 55, turn: head.tilt ?? 0, size: head.size ?? 1.1 });
   return {
     legs: legs ? LEGS[legs]() : '',
     behind: draw((a) => a.behind),
-    crown: body === 'none' ? place(h.crown) : place(h.crown),
+    crown: place(h.crown),
     body: body === 'none' ? '' : put(torso(body, print, cloth), { skew: lean }),
     middle: draw((a) => a.over === 'body'),
     head: place(h.skull + h.eyes + h.brows + h.beak + h.over),
