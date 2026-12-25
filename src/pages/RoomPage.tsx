@@ -38,6 +38,8 @@ import {
 } from '../components/EmojiReactions';
 import { ChatPanel } from '../components/chat/ChatPanel';
 import { ClassroomPanel } from '../components/classroom/ClassroomPanel';
+import { LessonBar } from '../components/classroom/LessonBar';
+import { StillSender } from '../components/kabstream/StillSender';
 import { PollsPanel } from '../components/session/PollsPanel';
 import { QuestionsPanel } from '../components/session/QuestionsPanel';
 import type { KabSession } from '../types/kabmeet';
@@ -134,6 +136,13 @@ export function RoomPage() {
   useEffect(() => {
     loadSession();
   }, [loadSession]);
+
+  /** After a lesson started or ended: the new details, without closing the room and its video for a moment. */
+  const refreshDetails = useCallback(() => {
+    apiFetch<{ session: KabSession }>(`/api/sessions/${activeSessionId}`)
+      .then((res) => setSession(res.session))
+      .catch(() => {});
+  }, [apiFetch, activeSessionId]);
 
   // Take a seat, or send the request to the organizer. Once per connection, and again when we are let in or sent out.
   // After a "no" nothing is sent until the person asks again (SessionDoor).
@@ -768,6 +777,8 @@ export function RoomPage() {
       </div>
 
       {isOrganizer && <JoinRequests requests={waitingRoom} emit={emit} />}
+      {session.classroom && <LessonBar session={session} state={state} isStaff={isStaff} onChange={refreshDetails} />}
+      {session.stream && isOrganizer && <StillSender sessionId={session.id} stream={activeVideoStream} />}
 
       {/* Main Stage + Side Panel */}
       <div className="grid gap-4 lg:grid-cols-12">

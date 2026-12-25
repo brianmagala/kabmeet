@@ -1518,6 +1518,28 @@ async function startServer() {
     res.json({ footer: store.state.siteFooter });
   });
 
+  // Unknown addresses and errors under /api answer as JSON, like everything else there.
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ message: 'This address does not exist.' });
+  });
+  app.use('/api', (err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const given = (err as { status?: unknown } | null)?.status;
+    const status = typeof given === 'number' && given >= 400 && given < 500 ? given : 500;
+    if (status === 500) console.error('[kabmeet]', err);
+    res.status(status).json({
+      message:
+        status === 413
+          ? 'That is too large to send.'
+          : status === 500
+            ? 'Something went wrong on the server. Please try again.'
+            : 'The server could not read this request.',
+    });
+  });
+
   // --- Vite middleware / static serving ---
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({

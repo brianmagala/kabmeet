@@ -8,6 +8,7 @@ import type { ClubsData } from './clubs';
 import type { StreamsData } from './kabstream';
 import type { PaymentsData } from './payments';
 import type { RewardsData } from './rewards';
+import type { StoredShelfItem } from './shelf';
 import type {
   AttendanceRecord,
   AuthUser,
@@ -97,9 +98,11 @@ export interface KabmeetStoreData {
   clubs?: ClubsData;
   rewards?: RewardsData;
   payments?: PaymentsData;
+  /** Books, notes and links per place: 'class:<id>', 'club:<slug>' (server/shelf.ts). Missing in older stores. */
+  shelves?: Record<string, StoredShelfItem[]>;
 }
 
-const DATA_DIR = process.env.KABMEET_DATA_DIR
+export const DATA_DIR = process.env.KABMEET_DATA_DIR
   ? path.resolve(process.env.KABMEET_DATA_DIR)
   : path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'kabmeet-store.json');

@@ -15,14 +15,9 @@ import {
   SIGN_IN_ROUTES,
   type AppRoute,
 } from '../lib/routes';
+import { readCsrfToken } from '../lib/csrf';
 
 export type { AppRoute };
-
-/** Reads the CSRF value the server put in a cookie. It is not secret: it only proves the request came from our own pages. */
-function readCsrfToken(): string | null {
-  const match = document.cookie.split('; ').find((c) => c.startsWith('kab_csrf='));
-  return match ? decodeURIComponent(match.slice('kab_csrf='.length)) : null;
-}
 
 const DEFAULT_SESSION_ID = 'sess-ml-python';
 

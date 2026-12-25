@@ -11,7 +11,7 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "check:video": "tsx scripts/check-video.ts",
-    "test": "node --import tsx --test --test-force-exit tests/api.test.ts tests/access.test.ts tests/video.test.ts tests/engagement.test.ts tests/events.test.ts tests/session.test.ts tests/routes.test.ts tests/embed.test.ts tests/notifications.test.ts tests/it-checklist.test.ts tests/reactions.test.ts tests/stickers.test.ts tests/gifs.test.ts tests/chat.test.ts tests/kabstream.test.ts tests/classrooms.test.ts tests/clubs.test.ts tests/rewards.test.ts tests/devices.test.ts"
+    "test": "node --import tsx --test --test-force-exit tests/api.test.ts tests/access.test.ts tests/video.test.ts tests/engagement.test.ts tests/events.test.ts tests/session.test.ts tests/routes.test.ts tests/embed.test.ts tests/notifications.test.ts tests/it-checklist.test.ts tests/reactions.test.ts tests/shelf.test.ts tests/stickers.test.ts tests/gifs.test.ts tests/chat.test.ts tests/kabstream.test.ts tests/classrooms.test.ts tests/clubs.test.ts tests/rewards.test.ts tests/devices.test.ts"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",
