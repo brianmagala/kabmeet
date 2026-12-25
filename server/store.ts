@@ -694,7 +694,10 @@ class StoreManager {
         return parsed;
       }
     } catch {
-      // Fallback to fresh store if corrupted
+      // Start with fresh data, but keep the file that could not be read: it holds everyone's accounts and classes.
+      const kept = `${STORE_PATH}.damaged-${Date.now()}`;
+      fs.copyFileSync(STORE_PATH, kept);
+      console.error(`[store] The data file could not be read. Kabmeet starts with fresh data and keeps the old file as ${kept}`);
     }
     const fresh = createInitialStore();
     this.save(fresh);
@@ -708,7 +711,11 @@ class StoreManager {
   save(next?: KabmeetStoreData): void {
     if (next) this.data = next;
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(STORE_PATH, JSON.stringify(this.data, null, 2), 'utf8');
+    // Written beside the old file and then swapped in. A stop or a full disk halfway leaves the old file as it was.
+    const written = `${STORE_PATH}.new`;
+    const mode = fs.statSync(STORE_PATH, { throwIfNoEntry: false })?.mode; // who may read it stays the same
+    fs.writeFileSync(written, JSON.stringify(this.data, null, 2), { encoding: 'utf8', mode });
+    fs.renameSync(written, STORE_PATH);
   }
 
   getModeration(sessionId: string): SessionModerationState {

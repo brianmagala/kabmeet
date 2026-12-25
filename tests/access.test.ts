@@ -3,7 +3,7 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
@@ -655,6 +655,49 @@ describe('first start and older data', () => {
       assert.equal(older['sess-ml-python'], false);
       assert.equal(older['sess-cloud-jam'], true, 'a choice someone made is kept');
       assert.equal(older['sess-own'], true, "someone's own session still asks");
+    } finally {
+      await server.stop();
+      rmSync(server.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  test('the data file is whole at every moment, and a damaged one is kept instead of written over', async () => {
+    let server = await startServer();
+    const file = path.join(server.dataDir, 'kabmeet-store.json');
+    try {
+      const me = await call(server.base, 'POST', '/api/auth/register', { email: 'saver@example.com', fullName: 'Saver', password: PASSWORD });
+      let saving = true;
+      const saves = (async () => {
+        for (let i = 0; i < 200; i++) {
+          const r = await call(server.base, 'PATCH', '/api/profile', { fullName: `Saver ${i}` }, me.json.accessToken);
+          assert.equal(r.status, 200);
+        }
+      })().finally(() => (saving = false));
+      // Look again and again at what a restart would find right now.
+      let looks = 0;
+      let broken = 0;
+      chmodSync(file, 0o600);
+      while (saving) {
+        looks++;
+        try {
+          JSON.parse(readFileSync(file, 'utf8'));
+        } catch {
+          broken++;
+        }
+        await new Promise((r) => setImmediate(r));
+      }
+      await saves;
+      assert.ok(looks > 50, `only looked ${looks} times`);
+      assert.equal(broken, 0, `${broken} of ${looks} looks found half a file`);
+      assert.equal(statSync(file).mode & 0o777, 0o600); // the permissions someone set are kept
+      await server.stop();
+
+      const half = readFileSync(file, 'utf8').slice(0, 5000);
+      writeFileSync(file, half);
+      server = await startServer(server.dataDir);
+      const kept = readdirSync(server.dataDir).filter((name) => name.includes('damaged'));
+      assert.equal(kept.length, 1);
+      assert.equal(readFileSync(path.join(server.dataDir, kept[0]), 'utf8'), half);
     } finally {
       await server.stop();
       rmSync(server.dataDir, { recursive: true, force: true });
