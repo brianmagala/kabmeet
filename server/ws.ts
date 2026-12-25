@@ -3,10 +3,10 @@ import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import { canOpenSession, entryFor, forgetDeclined, isSessionOrganizer, recordDecision, refusalMessage } from './access';
 import { hashToken, isStaffOrHost } from './auth';
+import { chatSnapshot, handleChat, trimStoredChats } from './chat';
 import {
   presenceEnter,
   presenceLeave,
-  recordChat,
   recordPollVote,
   recordQuestion,
   recordReaction,
@@ -18,7 +18,6 @@ import { isSameOrigin, sessionTokenFromCookies } from './session-cookie';
 import { store, type EntryLists, type StoredUser } from './store';
 import { getVideoProvider, type PublishRights } from './video';
 import { allowBurst, isAllowedReaction } from '../src/shared/reactions';
-import { getSticker } from '../src/shared/stickers';
 import type {
   KabSession,
   RoomParticipant,
@@ -32,10 +31,10 @@ interface ClientMeta {
   ws: WebSocket;
   clientId: string;
   sessionId: string;
+  session: KabSession;
   user: StoredUser | null;
   /** Where this person stands with the session. Only 'in' hears and does what happens inside it. */
   entry: SessionEntry;
-  lastChatAt: number;
   /** Times of this person's recent reactions and stickers, for the per-second limit. */
   bursts: number[];
   /** Who engagement counts this connection under: null for a visitor, undefined while it is not counted at all. */
@@ -155,24 +154,20 @@ function waitingList(sessionId: string): WaitingGuest[] {
 /** Everything a page needs to draw the session. Someone at the door gets the door, not what is behind it. */
 function snapshotFor(client: ClientMeta): SessionRealtimeState {
   const { sessionId } = client;
-  const { messages, questions, polls, captions } = store.state;
+  const { questions, polls, captions } = store.state;
   const mod = store.getModeration(sessionId);
   const inside = client.entry === 'in';
   const waiting = waitingList(sessionId);
   return {
+    ...chatSnapshot(client.session, client.user, inside),
     sessionId,
     entry: client.entry,
     organizerHere: organizerHere(sessionId),
     waitingCount: waiting.length,
     viewerCount: getLiveViewerCount(sessionId),
     peakViewers: mod.peakViewers,
-    chatLocked: mod.chatLocked,
-    slowModeSeconds: mod.slowModeSeconds,
-    blockedWords: inside ? mod.blockedWords : [],
     endedForAll: mod.endedForAll,
     requireApproval: findSession(sessionId)?.requireApproval !== false,
-    pinnedMessageId: inside ? mod.pinnedMessageId : null,
-    messages: (inside && messages[sessionId]) || [],
     questions: (inside && questions[sessionId]) || [],
     polls: (inside && polls[sessionId]) || [],
     workspace: inside ? store.getWorkspace(sessionId) : { notes: '', codeLanguage: 'python', code: '', tasks: [] },
@@ -194,10 +189,16 @@ function sendSnapshot(client: ClientMeta): void {
 /** What someone at the door hears as well. Nothing here tells who is inside or what they write. */
 const DOOR_EVENTS = new Set(['presence:update', 'session:status', 'room:approval_updated', 'room:ended']);
 
-export function broadcastToSession(sessionId: string, event: string, payload: unknown): void {
+/** To everyone in the session, or only to the people `to` picks. */
+export function broadcastToSession(
+  sessionId: string,
+  event: string,
+  payload: unknown,
+  to?: (user: StoredUser | null) => boolean,
+): void {
   const packet = JSON.stringify({ event, payload });
   for (const client of sessionClients.get(sessionId) ?? []) {
-    if (client.ws.readyState !== WebSocket.OPEN) continue;
+    if (client.ws.readyState !== WebSocket.OPEN || (to && !to(client.user))) continue;
     if (client.entry === 'in' || DOOR_EVENTS.has(event)) client.ws.send(packet);
   }
 }
@@ -400,6 +401,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
   const wss = new WebSocketServer({ server: httpServer, path: '/ws', maxPayload: 640 * 1024 });
 
   startPresenceCheckpoint();
+  trimStoredChats();
 
   // The bell refreshes at once on any page that has a connection open (other pages poll).
   setNotificationListener((userId, n) => {
@@ -472,9 +474,9 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       ws,
       clientId,
       sessionId,
+      session: sess,
       user,
       entry: entryFor(sess, user),
-      lastChatAt: 0,
       bursts: [],
       presenceUserId: undefined,
       monitor,
@@ -533,74 +535,15 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
 
       const currentMod = store.getModeration(sessionId);
 
-      // Chat message
-      if (event === 'chat:send') {
-        if (currentMod.chatLocked && !isStaffOrHost(role)) {
-          sendError(ws, 'Chat is currently locked by the host.');
-          return;
-        }
-        const now = Date.now();
-        if (
-          currentMod.slowModeSeconds > 0 &&
-          !isStaffOrHost(role) &&
-          now - meta.lastChatAt < currentMod.slowModeSeconds * 1000
-        ) {
-          sendError(ws, `Slow mode is active (${currentMod.slowModeSeconds}s between messages).`);
-          return;
-        }
-        let text = String(payload.text ?? '').trim().slice(0, 400);
-        let stickerId: string | undefined;
-        if (payload.stickerId !== undefined) {
-          const sticker = getSticker(payload.stickerId);
-          if (!sticker) {
-            sendError(ws, 'That sticker is not available.');
-            return;
-          }
-          if (!allowBurst(meta.bursts, now)) return; // same limit as reactions
-          stickerId = sticker.id;
-          text = sticker.label; // the server decides the words, never the client
-        }
-        if (!text && !stickerId) return;
-
-        for (const word of currentMod.blockedWords) {
-          if (word.trim()) {
-            const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            text = text.replace(new RegExp(escaped, 'gi'), '***');
-          }
-        }
-
-        meta.lastChatAt = now;
-        const displayName = actor.nickname?.trim() || actor.fullName;
-        const msg = {
-          id: `msg-${randomUUID()}`,
-          sessionId,
-          userId: actor.id,
-          userName: displayName,
-          userRole: actor.role,
-          text,
-          stickerId,
-          upvotes: 0,
-          createdAt: new Date().toISOString(),
-        };
-        if (!store.state.messages[sessionId]) store.state.messages[sessionId] = [];
-        store.state.messages[sessionId].push(msg);
-        recordChat(actor.id, sessionId);
-        store.save();
-        broadcastToSession(sessionId, 'chat:message', msg);
-        return;
-      }
-
-      if (event === 'chat:upvote') {
-        const msgId = String(payload.messageId ?? '');
-        const list = store.state.messages[sessionId] ?? [];
-        const target = list.find((m) => m.id === msgId);
-        if (target) {
-          target.upvotes += 1;
-          store.save();
-          broadcastToSession(sessionId, 'chat:upvoted', { messageId: msgId, upvotes: target.upvotes });
-        }
-        return;
-      }
+      const aboutChat = handleChat(event ?? '', payload, {
+        session: sess,
+        user: actor,
+        onStage: getRoomParticipants(sessionId).get(meta.clientId)?.isSpeaker ?? false,
+        bursts: meta.bursts,
+        reply: (e, p) => send(meta, e, p),
+        tell: (e, p, to) => broadcastToSession(sessionId, e, p, to),
+      });
+      if (aboutChat) return;
 
       if (event === 'reaction:heart') {
         const rawEmoji = typeof payload.emoji === 'string' ? payload.emoji.trim() : '❤️';
@@ -626,58 +569,6 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           leftPercent: rawLeft,
           userName: actor.nickname?.trim() || actor.fullName,
         });
-        return;
-      }
-
-      // Host / Moderator chat controls
-      if (event === 'chat:pin') {
-        if (!isStaffOrHost(role)) {
-          sendError(ws, 'Only hosts or moderators can pin messages.');
-          return;
-        }
-        const messageId = typeof payload.messageId === 'string' ? payload.messageId : null;
-        currentMod.pinnedMessageId = currentMod.pinnedMessageId === messageId ? null : messageId;
-        const list = store.state.messages[sessionId] ?? [];
-        for (const m of list) {
-          m.pinned = m.id === currentMod.pinnedMessageId;
-        }
-        store.save();
-        broadcastToSession(sessionId, 'moderation:update', currentMod);
-        return;
-      }
-
-      if (event === 'chat:delete') {
-        if (!isStaffOrHost(role)) {
-          sendError(ws, 'Only hosts or moderators can delete messages.');
-          return;
-        }
-        const messageId = String(payload.messageId ?? '');
-        store.state.messages[sessionId] = (store.state.messages[sessionId] ?? []).filter(
-          (m) => m.id !== messageId,
-        );
-        if (currentMod.pinnedMessageId === messageId) currentMod.pinnedMessageId = null;
-        store.save();
-        broadcastToSession(sessionId, 'chat:deleted', { messageId });
-        return;
-      }
-
-      if (event === 'host:moderation') {
-        if (!isStaffOrHost(role)) {
-          sendError(ws, 'Only hosts or moderators can change room settings.');
-          return;
-        }
-        if (typeof payload.chatLocked === 'boolean') currentMod.chatLocked = payload.chatLocked;
-        if (typeof payload.slowModeSeconds === 'number') {
-          currentMod.slowModeSeconds = Math.max(0, Math.min(120, payload.slowModeSeconds));
-        }
-        if (Array.isArray(payload.blockedWords)) {
-          currentMod.blockedWords = payload.blockedWords
-            .map((w) => String(w).trim().toLowerCase())
-            .filter(Boolean)
-            .slice(0, 50);
-        }
-        store.save();
-        broadcastToSession(sessionId, 'moderation:update', currentMod);
         return;
       }
 

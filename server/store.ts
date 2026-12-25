@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ChatAudience } from '../src/shared/chat';
 import type { AppNotification, NotificationPrefs } from '../src/shared/notifications';
 import type { SessionEngagementStats, UserEngagement } from './engagement';
 import type { EventsData } from './events';
 import type { ClassroomsData } from './classrooms';
+import type { StoredChatMessage } from './chat';
 import type { ClubsData } from './clubs';
 import type { StreamsData } from './kabstream';
 import type { PaymentsData } from './payments';
@@ -13,7 +15,6 @@ import type {
   AttendanceRecord,
   AuthUser,
   CaptionLine,
-  ChatMessage,
   Community,
   CommunityPost,
   KabSession,
@@ -44,6 +45,13 @@ export interface SessionModerationState {
   pinnedMessageId: string | null;
   peakViewers: number;
   endedForAll: boolean;
+  /** Who may send links, and who may send stickers and moving pictures. Missing in older stores (server/chat.ts). */
+  links?: ChatAudience;
+  pictures?: ChatAudience;
+  /** People who may not write: user id -> until when (ms), or the whole session. */
+  quiet?: Record<string, number | 'session'>;
+  /** How many old messages were dropped to keep the list short. They still count as written. */
+  droppedMessages?: number;
 }
 
 /** Who the organizer of a session let in or kept out, as user ids. Each person is in one list at most. */
@@ -71,7 +79,7 @@ export interface KabmeetStoreData {
   /** The organizers' decisions per session id (server/access.ts). Missing in older stores. */
   entry?: Record<string, EntryLists>;
   moderation: Record<string, SessionModerationState>;
-  messages: Record<string, ChatMessage[]>;
+  messages: Record<string, StoredChatMessage[]>;
   questions: Record<string, QaQuestion[]>;
   polls: Record<string, LivePoll[]>;
   workspaces: Record<string, SessionWorkspace>;
@@ -644,6 +652,7 @@ def softmax(logits):
 
 class StoreManager {
   private data: KabmeetStoreData;
+  private waiting: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.data = this.load();
@@ -722,7 +731,25 @@ class StoreManager {
     return this.data;
   }
 
+  /** For what happens many times a second, like chat: all of the next second goes into the file in one go. */
+  saveSoon(): void {
+    this.waiting ??= setTimeout(() => {
+      try {
+        this.save();
+      } catch (err) {
+        console.error('[store] The chat could not be saved. The next message tries again.', err);
+      }
+    }, 1000);
+  }
+
+  /** Writes what saveSoon still holds back. For when the server stops. */
+  flush(): void {
+    if (this.waiting) this.save();
+  }
+
   save(next?: KabmeetStoreData): void {
+    if (this.waiting) clearTimeout(this.waiting);
+    this.waiting = null;
     if (next) this.data = next;
     fs.mkdirSync(DATA_DIR, { recursive: true });
     // Written beside the old file and then swapped in. A stop or a full disk halfway leaves the old file as it was.

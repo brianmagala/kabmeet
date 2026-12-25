@@ -1578,6 +1578,14 @@ async function startServer() {
     });
   }
 
+  // The chat reaches the data file up to a second later. A normal stop writes what is still waiting.
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, () => {
+      store.flush();
+      process.exit(0);
+    });
+  }
+
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Kabmeet server running on http://0.0.0.0:${PORT}`);
     const needsAdmin =

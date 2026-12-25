@@ -1,3 +1,4 @@
+import type { ChatAudience } from '../shared/chat';
 import type { ClassroomDetails } from '../shared/classrooms';
 import type { StreamDetails } from '../shared/kabstream';
 
@@ -104,13 +105,51 @@ export interface ChatMessage {
   text: string;
   stickerId?: string;
   gifId?: string;
-  /** The message this one answers, as it was at that moment. */
-  replyTo?: { id: string; userName: string; text: string };
+  /** The message this one answers, as it was at that moment. Name and text are empty once that message is deleted. */
+  replyTo?: { id: string; userId?: string; userName: string; text: string };
   /** Bytes the sender spent to highlight the message (server/rewards.ts). */
   cheer?: number;
+  /** The sender organizes this session, or was on stage in the room. */
+  fromHost?: boolean;
+  onStage?: boolean;
   pinned?: boolean;
   upvotes: number;
+  /** You like this one. */
+  liked?: boolean;
+  /** Made by the browser that sent it, so a message that is sent again after a lost connection stays one message. */
+  nonce?: string;
   createdAt: string;
+}
+
+/** A message of this browser that the server has not confirmed yet. */
+export interface OutgoingMessage {
+  nonce: string;
+  text?: string;
+  stickerId?: string;
+  gifId?: string;
+  cheer?: number;
+  replyTo?: ChatMessage['replyTo'];
+  /** Why the server did not take it. */
+  refused?: string;
+}
+
+/** What the chat of a session allows, and where this person stands in it. */
+export interface ChatStanding {
+  links: ChatAudience;
+  /** Stickers and moving pictures. */
+  pictures: ChatAudience;
+  /** May pin and delete messages, pause people and change the settings. */
+  helper: boolean;
+  /** Member of the club, or a student of the class. */
+  member: boolean;
+  /** Sticker packs this person cannot use yet. */
+  lockedPacks: string[];
+  /** Paused by a helper: for how many ms still, or for the whole session. */
+  quietMs?: number | 'session';
+  /** Slow mode: the next message may go out in so many ms. */
+  waitMs?: number;
+  /** Everyone who is paused. Only helpers get this. */
+  paused?: Array<{ userId: string; name: string; quietMs: number | 'session' }>;
 }
 
 export interface QaQuestion {
@@ -199,7 +238,11 @@ export interface SessionRealtimeState {
   endedForAll: boolean;
   requireApproval?: boolean;
   pinnedMessageId: string | null;
+  /** The newest ones, and the pinned one even when it is older. */
   messages: ChatMessage[];
+  chat: ChatStanding;
+  /** Filled in by the page (useSessionRealtime). */
+  outbox?: OutgoingMessage[];
   questions: QaQuestion[];
   polls: LivePoll[];
   workspace: SessionWorkspace;

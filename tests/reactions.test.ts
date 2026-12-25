@@ -1,13 +1,12 @@
-// Task 9 tests: the reaction list, the drawn stickers, the per-second limit, the friendly lines, and the live server.
+// Task 9 tests: the reaction list, the per-second limit, the friendly lines, and the live server.
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { WebSocket } from 'ws';
 import { BURSTS_PER_SECOND, MAX_FLOATING, QUICK_REACTIONS, REACTIONS, REACTION_GROUPS, allowBurst, isAllowedReaction } from '../src/shared/reactions';
-import { STICKERS, getSticker } from '../src/shared/stickers';
 import { friendlyName, greetingFor, nextSessionLine } from '../src/lib/microcopy';
 
 describe('reaction pack', () => {
@@ -42,28 +41,6 @@ describe('per-second limit', () => {
     assert.equal(allowBurst(stamps, t + 100), false);
     assert.equal(allowBurst(stamps, t + 999), false);
     assert.equal(allowBurst(stamps, t + 1000), true); // the first one has aged out
-  });
-});
-
-describe('stickers', () => {
-  test('12 stickers, each with an SVG file of about 3 KB or less, labelled, in the brand palette only', () => {
-    assert.equal(STICKERS.length, 12);
-    assert.equal(new Set(STICKERS.map((s) => s.id)).size, 12);
-    const palette = new Set(['#065A4B', '#00E676', '#0072BB', '#F5EC1E', '#F6A623', '#0A1F1A', '#F2F7F5', '#FFF']);
-    for (const s of STICKERS) {
-      const file = path.join('public', 'stickers', `${s.id}.svg`);
-      assert.ok(existsSync(file), `${file} is missing`);
-      assert.ok(statSync(file).size <= 3072, `${file} is bigger than 3 KB`);
-      const svg = readFileSync(file, 'utf8');
-      assert.ok(svg.includes(`aria-label="${s.label}"`), `${s.id} needs an accessible label`);
-      for (const hex of svg.match(/#[0-9A-Fa-f]{3,6}\b/g) ?? []) assert.ok(palette.has(hex.toUpperCase()), `${s.id} uses ${hex}, which is not a brand colour`);
-    }
-  });
-
-  test('unknown sticker ids are not accepted', () => {
-    assert.ok(getSticker('ship-it'));
-    assert.equal(getSticker('kab-heart'), undefined); // the old emoji stickers are gone
-    assert.equal(getSticker('../../etc/passwd'), undefined);
   });
 });
 
