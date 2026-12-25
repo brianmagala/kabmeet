@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Bell, CheckCheck, Hand, Radio, Timer, type LucideIcon } from 'lucide-react';
+import { Award, Bell, CheckCheck, Hand, Radio, Timer, UserPlus, type LucideIcon } from 'lucide-react';
 import { useKabmeet } from '../context/KabmeetContext';
 import { parsePath } from '../lib/routes';
 import type { AppNotification, NotificationKind, NotificationsResponse } from '../shared/notifications';
@@ -9,6 +9,7 @@ const ICONS: Record<NotificationKind, LucideIcon> = {
   'session-live': Radio,
   'class-soon': Timer,
   'hand-approved': Hand,
+  'join-request': UserPlus,
 };
 
 function ago(iso: string): string {
@@ -22,7 +23,7 @@ function ago(iso: string): string {
 const POLL_MS = 30_000;
 
 /** The bell in the header. Always works, with or without push. */
-export function NotificationBell({ buttonClass }: { buttonClass: string }) {
+export function NotificationBell() {
   const { user, apiFetch, navigate } = useKabmeet();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<NotificationsResponse | null>(null);
@@ -102,13 +103,14 @@ export function NotificationBell({ buttonClass }: { buttonClass: string }) {
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
-        className={`relative ${buttonClass}`}
+        data-tip="Notifications"
+        className="kab-btn kab-btn-ghost h-10 w-10"
       >
-        <Bell className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
+        <Bell className="h-[1.125rem] w-[1.125rem]" strokeWidth={2} aria-hidden="true" />
         {unread > 0 && (
           <span
             aria-hidden="true"
-            className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-live-red px-1 font-mono text-[10px] font-semibold leading-none text-white tabular-nums"
+            className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-live-red px-1 font-mono text-[10px] font-semibold leading-none text-white tabular-nums"
           >
             {unread > 9 ? '9+' : unread}
           </span>
@@ -119,12 +121,12 @@ export function NotificationBell({ buttonClass }: { buttonClass: string }) {
         <div
           role="dialog"
           aria-label="Notifications"
-          className="fixed inset-x-3 top-[4.25rem] z-50 rounded-xl border border-border bg-surface-elevated p-3 text-foreground shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-12 sm:w-80"
+          className="kab-pop fixed inset-x-3 top-[calc(env(safe-area-inset-top)+var(--header-h)+0.4rem)] z-50 p-3 sm:absolute sm:inset-x-auto sm:right-0 sm:top-[3.1rem] sm:w-88"
         >
           <div className="flex items-center justify-between border-b border-border pb-2">
-            <span className="font-display text-sm font-semibold uppercase tracking-wider">Notifications</span>
+            <span className="font-display text-base font-semibold uppercase tracking-wide">Notifications</span>
             {signedIn && unread > 0 && (
-              <button type="button" onClick={() => void markRead('all')} className="inline-flex items-center gap-1 text-xs font-medium text-kab-blue hover:underline dark:text-signal-green">
+              <button type="button" onClick={() => void markRead('all')} className="inline-flex items-center gap-1 text-xs font-medium text-(--accent-text) hover:underline">
                 <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" /> Mark all read
               </button>
             )}
@@ -139,7 +141,7 @@ export function NotificationBell({ buttonClass }: { buttonClass: string }) {
                   setOpen(false);
                   navigate('auth');
                 }}
-                className="mt-3 rounded-full bg-signal-green px-4 py-1.5 text-xs font-semibold text-night-forest"
+                className="kab-btn kab-btn-primary mt-3 h-10 px-5 text-sm"
               >
                 Sign in
               </button>
@@ -160,8 +162,8 @@ export function NotificationBell({ buttonClass }: { buttonClass: string }) {
                 const Icon = ICONS[n.kind];
                 return (
                   <li key={n.id}>
-                    <button type="button" onClick={() => openItem(n)} className="flex w-full items-start gap-2.5 py-2.5 text-left hover:bg-muted/10">
-                      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${n.read ? 'text-muted' : 'text-kab-blue dark:text-signal-green'}`} strokeWidth={2} aria-hidden="true" />
+                    <button type="button" onClick={() => openItem(n)} className="flex w-full items-start gap-2.5 py-2.5 text-left hover:bg-(--dot)">
+                      <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${n.read ? 'text-muted' : 'text-(--accent-text)'}`} strokeWidth={2} aria-hidden="true" />
                       <span className="min-w-0 flex-1">
                         <span className={`block truncate text-xs ${n.read ? 'font-medium' : 'font-semibold'}`}>{n.title}</span>
                         <span className="line-clamp-2 text-[11px] leading-snug text-muted">{n.body}</span>
@@ -184,7 +186,7 @@ export function NotificationBell({ buttonClass }: { buttonClass: string }) {
                 setOpen(false);
                 navigate('profile');
               }}
-              className="mt-1 w-full border-t border-border pt-2 text-left text-xs font-medium text-kab-blue hover:underline dark:text-signal-green"
+              className="mt-1 w-full border-t border-border pt-2 text-left text-xs font-medium text-(--accent-text) hover:underline"
             >
               Notification settings
             </button>

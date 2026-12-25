@@ -3,8 +3,9 @@
 port: 7880
 rtc:
   tcp_port: 7881          # media over TCP, used when UDP is blocked
-  port_range_start: 50000 # media over UDP
-  port_range_end: 50200
+  udp_port: 7882          # media over UDP, one port shared by everyone
+  # Do not go back to a small port range: each person takes several ports. In a test with 50000-50200
+  # only 25 of 100 viewers could connect; with the shared port all 100 did.
   use_external_ip: true
 keys:
   # "<api key>: <api secret>" must match LIVEKIT_API_KEY / LIVEKIT_API_SECRET in .env

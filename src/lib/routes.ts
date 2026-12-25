@@ -4,6 +4,8 @@
 //   /watch               watch (default session)  /watch/:id   one session
 //   /room/:id            interactive room      /classes   /host   /profile   /admin   /auth
 //   /leaderboard         club leaderboard      /events   /events/:slug  events and one event
+//   /kabstream           streams to study with  /kabstream/:section  one category, or "studio" to go live
+//   /classes/:section    one classroom          /streaks  streak, Bytes and rewards   /check  camera and connection check
 export type AppRoute =
   | 'discover'
   | 'communities'
@@ -15,6 +17,9 @@ export type AppRoute =
   | 'leaderboard'
   | 'events'
   | 'event'
+  | 'kabstream'
+  | 'streaks'
+  | 'check'
   | 'admin'
   | 'auth';
 
@@ -23,10 +28,12 @@ export interface ParsedLocation {
   sessionId?: string;
   communitySlug?: string | null;
   eventSlug?: string | null;
+  /** The second part of the address on pages that have parts of their own: /kabstream/cyber, /classes/bcs-123. */
+  section?: string | null;
 }
 
 /** Screens that need a signed-in person. A signed-out visitor is sent to sign in, then back here. */
-export const SIGN_IN_ROUTES: ReadonlySet<AppRoute> = new Set(['room', 'classes', 'host-panel', 'profile', 'leaderboard', 'admin']);
+export const SIGN_IN_ROUTES: ReadonlySet<AppRoute> = new Set(['room', 'classes', 'host-panel', 'profile', 'leaderboard', 'streaks', 'admin']);
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,80}$/;
 
@@ -64,7 +71,15 @@ export function parsePath(pathname: string): ParsedLocation | null {
       return id ? { route: 'room', sessionId: id } : null;
     }
     case 'classes':
-      return second ? null : { route: 'classes' };
+    case 'kabstream': {
+      if (!second) return { route: head, section: null };
+      const section = segment(second);
+      return section ? { route: head, section } : null;
+    }
+    case 'streaks':
+      return second ? null : { route: 'streaks' };
+    case 'check':
+      return second ? null : { route: 'check' };
     case 'host':
       return second ? null : { route: 'host-panel' };
     case 'profile':
@@ -87,7 +102,7 @@ export function parsePath(pathname: string): ParsedLocation | null {
 
 export function buildPath(
   route: AppRoute,
-  opts: { sessionId?: string; communitySlug?: string | null; eventSlug?: string | null } = {},
+  opts: { sessionId?: string; communitySlug?: string | null; eventSlug?: string | null; section?: string | null } = {},
 ): string {
   switch (route) {
     case 'discover':
@@ -99,7 +114,12 @@ export function buildPath(
     case 'room':
       return opts.sessionId ? `/room/${encodeURIComponent(opts.sessionId)}` : '/';
     case 'classes':
-      return '/classes';
+    case 'kabstream':
+      return opts.section ? `/${route}/${encodeURIComponent(opts.section)}` : `/${route}`;
+    case 'streaks':
+      return '/streaks';
+    case 'check':
+      return '/check';
     case 'host-panel':
       return '/host';
     case 'profile':

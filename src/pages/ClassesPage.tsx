@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -18,6 +18,7 @@ import {
   SlowStageNotice,
 } from '../components/KabmeetMoments';
 import { useLoadingStage } from '../hooks/useLoadingStage';
+import { parseStudentList } from '../shared/students';
 import type { AttendanceRecord, Community, KabSession } from '../types/kabmeet';
 
 interface VirtualClassItem extends KabSession {
@@ -31,8 +32,48 @@ function formatDuration(seconds: number): string {
   return `${mins}m ${rem}s`;
 }
 
+/** "BCS 3104", "bcs3104" and "BCS-3104" are one course. */
+const courseKey = (code: string | null) => (code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/** A box for a pasted class list. It says what was understood, so a lecturer sees a mistake before saving. */
+function StudentListInput({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
+  const { students, skipped } = useMemo(() => parseStudentList(value), [value]);
+  return (
+    <div>
+      <label htmlFor={id} className="block text-xs font-medium">
+        Students (registration numbers or emails)
+      </label>
+      <textarea
+        id={id}
+        required
+        rows={6}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={'2025/BCS/104\n2025/BCS/105\nstudent@kab.ac.ug'}
+        aria-describedby={`${id}-hint`}
+        className="mt-1 w-full rounded-xl border border-border bg-background p-3 font-mono text-xs"
+      />
+      <p id={`${id}-hint`} className="mt-1 text-[11px] text-muted">
+        {value.trim() === '' ? (
+          'One on each line, or paste a column from a spreadsheet.'
+        ) : (
+          <>
+            <strong className="text-foreground">
+              {students.length} {students.length === 1 ? 'student' : 'students'}
+            </strong>
+            {skipped.length > 0 &&
+              `. Left out, because it is not a number or an email: ${skipped.slice(0, 4).join(', ')}${
+                skipped.length > 4 ? ` and ${skipped.length - 4} more` : ''
+              }`}
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
 export function ClassesPage() {
-  const { apiFetch, signedIn, navigate, user, role, pushToast, isSlowNetwork } = useKabmeet();
+  const { apiFetch, signedIn, navigate, user, role, updateUserProfile, pushToast, isSlowNetwork } = useKabmeet();
   const [classes, setClasses] = useState<VirtualClassItem[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
   const [loading, setLoading] = useState(true);
@@ -47,12 +88,22 @@ export function ClassesPage() {
   const [studentsInput, setStudentsInput] = useState('');
   const [creating, setCreating] = useState(false);
 
+  const [listClass, setListClass] = useState<VirtualClassItem | null>(null);
+  const [listInput, setListInput] = useState('');
+  const [savingList, setSavingList] = useState(false);
+  const [regNumber, setRegNumber] = useState('');
+  const [savingNumber, setSavingNumber] = useState(false);
+
   const [attendanceModalClass, setAttendanceModalClass] = useState<VirtualClassItem | null>(null);
   const [attendanceRecords, setAttendanceRecords] = useState<AttendanceRecord[]>([]);
   const [attendanceLoading, setAttendanceLoading] = useState(false);
   const [exportingId, setExportingId] = useState<string | null>(null);
 
   const canCreateClass = role === 'LECTURER' || role === 'ADMIN';
+  // Newest first, and the server sends a list only for your own classes.
+  const lastOfCourse = courseKey(courseCode)
+    ? classes.find((c) => c.allowedStudents.length > 0 && courseKey(c.courseCode) === courseKey(courseCode))
+    : undefined;
 
   const loadClasses = useCallback(async () => {
     setLoading(true);
@@ -77,13 +128,9 @@ export function ClassesPage() {
 
   const handleCreateClass = async (e: React.FormEvent) => {
     e.preventDefault();
-    const allowedStudents = studentsInput
-      .split(/[\n,;]+/)
-      .map((entry) => entry.trim())
-      .filter(Boolean);
-
+    const allowedStudents = parseStudentList(studentsInput).students;
     if (allowedStudents.length === 0) {
-      pushToast('Enter at least one student email or Kabale University ID.', 'error');
+      pushToast('Add at least one student by registration number or email.', 'error');
       return;
     }
 
@@ -105,11 +152,44 @@ export function ClassesPage() {
       setTitle('');
       setDescription('');
       setStudentsInput('');
-      pushToast('Private virtual class created. Only allowed students can join.', 'success');
+      pushToast('Class created. The students on its list can come straight in.', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not create virtual class.', 'error');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleSaveList = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!listClass) return;
+    setSavingList(true);
+    try {
+      const res = await apiFetch<{ classSession: VirtualClassItem }>(`/api/classes/${listClass.id}/students`, {
+        method: 'PATCH',
+        body: JSON.stringify({ allowedStudents: parseStudentList(listInput).students }),
+      });
+      setClasses((prev) => prev.map((c) => (c.id === listClass.id ? { ...c, ...res.classSession } : c)));
+      setListClass(null);
+      pushToast('Class list saved.', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not save the class list.', 'error');
+    } finally {
+      setSavingList(false);
+    }
+  };
+
+  const handleSaveNumber = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setSavingNumber(true);
+    try {
+      await updateUserProfile({ fullName: user.fullName, universityId: regNumber.trim() });
+      await loadClasses();
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Could not save your registration number.', 'error');
+    } finally {
+      setSavingNumber(false);
     }
   };
 
@@ -203,8 +283,7 @@ export function ClassesPage() {
             Virtual Classes
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-muted">
-            Only students selected by the course lecturer receive the Join button and server
-            permission to enter.
+            Students on the class list come straight in, nobody has to accept them. Nobody else can open the class.
           </p>
         </div>
 
@@ -219,6 +298,47 @@ export function ClassesPage() {
           </button>
         )}
       </div>
+
+      {!canCreateClass &&
+        (user.universityId ? (
+          <p className="mt-5 text-sm text-muted">
+            Your registration number is <strong className="font-mono text-foreground">{user.universityId}</strong>. A class
+            opens for you when that number, or your email, is on its list.
+          </p>
+        ) : (
+          <form
+            onSubmit={handleSaveNumber}
+            className="mt-5 max-w-xl rounded-xl border border-border bg-surface p-4"
+          >
+            <label htmlFor="cls-my-number" className="block text-xs font-semibold">
+              Your registration number
+            </label>
+            <div className="mt-1 flex gap-2">
+              <input
+                id="cls-my-number"
+                type="text"
+                required
+                maxLength={40}
+                value={regNumber}
+                onChange={(e) => setRegNumber(e.target.value)}
+                placeholder="e.g. 2025/BCS/104"
+                aria-describedby="cls-my-number-hint"
+                className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-background px-3.5 text-sm"
+              />
+              <PillPulseButton
+                type="submit"
+                busy={savingNumber}
+                busyLabel="Saving..."
+                className="h-11 shrink-0 rounded-full bg-signal-green px-5 text-xs font-semibold text-night-forest"
+              >
+                Save
+              </PillPulseButton>
+            </div>
+            <p id="cls-my-number-hint" className="mt-1 text-[11px] text-muted">
+              Classes that have it on their list then open for you. You can set it once, so check it before you save.
+            </p>
+          </form>
+        ))}
 
       {loading && classes.length === 0 ? (
         <div className="mt-6">
@@ -284,12 +404,12 @@ export function ClassesPage() {
                       {cls.canJoin ? (
                         <>
                           <CheckCircle2 className="h-3.5 w-3.5 text-signal-green" />
-                          <span>Enrolled</span>
+                          <span>{isManager ? `${cls.allowedStudents.length} on the list` : 'You are on the list'}</span>
                         </>
                       ) : (
                         <>
                           <Lock className="h-3.5 w-3.5 text-amber-gold" />
-                          <span>Restricted roster</span>
+                          <span>Not on the list</span>
                         </>
                       )}
                     </span>
@@ -314,14 +434,25 @@ export function ClassesPage() {
                       <span>Join class</span>
                     </button>
                   ) : (
-                    <div className="inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-background px-4 text-xs font-medium text-muted">
-                      <Lock className="h-3.5 w-3.5" />
-                      <span>Not on student roster</span>
-                    </div>
+                    <p className="text-xs text-muted">
+                      Enrolled in this course? Ask {cls.hostName} to add your registration number or email.
+                    </p>
                   )}
 
                   {isManager && (
                     <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setListClass(cls);
+                          setListInput(cls.allowedStudents.join('\n'));
+                        }}
+                        className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-background px-4 text-xs font-semibold hover:border-amber-gold"
+                      >
+                        <Users className="h-4 w-4" strokeWidth={2} />
+                        <span>Change students</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() => openAttendance(cls)}
@@ -360,7 +491,7 @@ export function ClassesPage() {
           aria-label="Create private virtual class"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
         >
-          <div className="w-full max-w-lg rounded-xl border border-border bg-surface-elevated p-6 text-foreground shadow-xl">
+          <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-surface-elevated p-6 text-foreground shadow-xl">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <h2 className="font-display text-xl font-bold uppercase tracking-wide">
                 New private virtual class
@@ -441,18 +572,17 @@ export function ClassesPage() {
               </div>
 
               <div>
-                <label htmlFor="cls-roster" className="block text-xs font-medium">
-                  Allowed students (emails or KAB registration IDs, separated by comma or new line)
-                </label>
-                <textarea
-                  id="cls-roster"
-                  required
-                  rows={3}
-                  value={studentsInput}
-                  onChange={(e) => setStudentsInput(e.target.value)}
-                  placeholder="student1@kab.ac.ug, 2023/BIT/014"
-                  className="mt-1 w-full rounded-xl border border-border bg-background p-3 font-mono text-xs"
-                />
+                <StudentListInput id="cls-roster" value={studentsInput} onChange={setStudentsInput} />
+                {lastOfCourse && !studentsInput.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setStudentsInput(lastOfCourse.allowedStudents.join('\n'))}
+                    className="mt-2 inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-4 text-xs font-semibold hover:border-signal-green"
+                  >
+                    <Users className="h-3.5 w-3.5" strokeWidth={2} />
+                    Use the {lastOfCourse.allowedStudents.length} from your last {lastOfCourse.courseCode} class
+                  </button>
+                )}
               </div>
 
               <div className="flex justify-end gap-3 pt-2">
@@ -470,6 +600,56 @@ export function ClassesPage() {
                   className="h-10 rounded-full bg-signal-green px-5 text-xs font-semibold uppercase tracking-wider text-night-forest"
                 >
                   Create class
+                </PillPulseButton>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {listClass && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Students in ${listClass.title}`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+        >
+          <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-surface-elevated p-6 text-foreground shadow-xl">
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
+              <div className="min-w-0">
+                <h2 className="font-display text-xl font-bold uppercase tracking-wide">Class list</h2>
+                <p className="truncate text-xs text-muted">{listClass.title}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setListClass(null)}
+                aria-label="Close class list"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-background"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveList} className="mt-4 space-y-4">
+              <StudentListInput id="cls-list" value={listInput} onChange={setListInput} />
+              <p className="text-xs text-muted">
+                Students you add can come in at once. Students you take off can no longer open the class, also when they are
+                in it now.
+              </p>
+              <div className="flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setListClass(null)}
+                  className="h-10 rounded-full border border-border px-5 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <PillPulseButton
+                  type="submit"
+                  busy={savingList}
+                  busyLabel="Saving..."
+                  className="h-10 rounded-full bg-signal-green px-5 text-xs font-semibold uppercase tracking-wider text-night-forest"
+                >
+                  Save list
                 </PillPulseButton>
               </div>
             </form>
@@ -529,7 +709,7 @@ export function ClassesPage() {
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border text-muted">
-                      <th className="py-2.5 pr-3 font-semibold uppercase tracking-wider">Reg ID</th>
+                      <th className="py-2.5 pr-3 font-semibold uppercase tracking-wider">Reg. number</th>
                       <th className="py-2.5 pr-3 font-semibold uppercase tracking-wider">Student</th>
                       <th className="py-2.5 pr-3 font-semibold uppercase tracking-wider">Joined</th>
                       <th className="py-2.5 font-semibold uppercase tracking-wider">Duration</th>

@@ -4,13 +4,16 @@ import { AdminPage } from './pages/AdminPage';
 import { AuthPage } from './pages/AuthPage';
 import { ClassesPage } from './pages/ClassesPage';
 import { CommunitiesPage } from './pages/CommunitiesPage';
+import { DeviceCheckPage } from './pages/DeviceCheckPage';
 import { DiscoverPage } from './pages/DiscoverPage';
 import { EventPage } from './pages/EventPage';
 import { EventsPage } from './pages/EventsPage';
+import { KabstreamPage } from './pages/KabstreamPage';
 import { LeaderboardPage } from './pages/LeaderboardPage';
 import { HostPanelPage } from './pages/HostPanelPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RoomPage } from './pages/RoomPage';
+import { StreaksPage } from './pages/StreaksPage';
 import { VerifyPage } from './pages/VerifyPage';
 import { WatchPage } from './pages/WatchPage';
 
@@ -37,6 +40,12 @@ function KabmeetRouter() {
       return <EventsPage />;
     case 'event':
       return <EventPage />;
+    case 'kabstream':
+      return <KabstreamPage />;
+    case 'streaks':
+      return <StreaksPage />;
+    case 'check':
+      return <DeviceCheckPage />;
     case 'leaderboard':
       return <LeaderboardPage />;
     case 'profile':

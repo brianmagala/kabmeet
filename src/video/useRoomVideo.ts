@@ -2,13 +2,15 @@
 // to direct WebRTC peer-to-peer + local hardware preview over Kabmeet's WebSocket so
 // camera, microphone, and screen sharing always work out of the box.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Room, RoomEvent, Track } from 'livekit-client';
+import { DisconnectReason, Room, RoomEvent, Track } from 'livekit-client';
 import type { RemoteTrack, RemoteTrackPublication, RemoteParticipant } from 'livekit-client';
 import type { RoomParticipant } from '../types/kabmeet';
 import type { RtcSignalMessage } from '../hooks/useSessionRealtime';
+import { createTrackSender } from './trackSender';
+import type { LocalTracks, PublishSource, TrackSender } from './trackSender';
 
-export type VideoStatus = 'idle' | 'connecting' | 'connected' | 'p2p' | 'unconfigured' | 'error';
-export type PublishSource = 'camera' | 'microphone' | 'screen';
+/** 'elsewhere': the same person opened the room again, and video and sound moved there. */
+export type VideoStatus = 'idle' | 'connecting' | 'connected' | 'p2p' | 'unconfigured' | 'error' | 'elsewhere';
 
 export interface RemoteVideoTracks {
   camera?: RemoteTrack | MediaStreamTrack;
@@ -57,12 +59,6 @@ interface PeerEntry {
   };
 }
 
-const SOURCE_MAP: Record<PublishSource, Track.Source> = {
-  camera: Track.Source.Camera,
-  microphone: Track.Source.Microphone,
-  screen: Track.Source.ScreenShare,
-};
-
 const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
 
 export function useRoomVideo({
@@ -79,11 +75,13 @@ export function useRoomVideo({
   const [message, setMessage] = useState<string | null>(null);
   const [remoteVideo, setRemoteVideo] = useState<Record<string, RemoteVideoTracks>>({});
   const [activeSpeakers, setActiveSpeakers] = useState<string[]>([]);
+  const [soundBlocked, setSoundBlocked] = useState(false);
 
   const statusRef = useRef<VideoStatus>('idle');
   statusRef.current = status;
 
   const roomRef = useRef<Room | null>(null);
+  const senderRef = useRef<TrackSender | null>(null);
   const audioOnlyRef = useRef(audioOnly);
   audioOnlyRef.current = audioOnly;
   const apiFetchRef = useRef(apiFetch);
@@ -93,8 +91,10 @@ export function useRoomVideo({
   const sendSignalRef = useRef(sendSignal);
   sendSignalRef.current = sendSignal;
 
-  const localTracksRef = useRef<Partial<Record<PublishSource, MediaStreamTrack>>>({});
+  const localTracksRef = useRef<LocalTracks>({});
   const peersRef = useRef<Map<string, PeerEntry>>(new Map());
+  const participantsRef = useRef(participants);
+  participantsRef.current = participants;
 
   const currentTrackKinds = useCallback((): Record<string, 'camera' | 'screen'> => {
     const map: Record<string, 'camera' | 'screen'> = {};
@@ -107,7 +107,18 @@ export function useRoomVideo({
     if (statusRef.current !== 'p2p') return;
     const next: Record<string, RemoteVideoTracks> = {};
     peersRef.current.forEach((peer) => {
-      if (audioOnlyRef.current) return;
+      // No media server stands in between here, so each browser follows the host's decisions itself.
+      const person = participantsRef.current.find((p) => p.clientId === peer.clientId);
+      const audio = peer.remoteTracks.audioEl;
+      if (audio) {
+        audio.muted = !person?.isSpeaker || Boolean(person.mutedByHost);
+        if (!audio.muted && audio.paused) {
+          audio.play().catch((err) => {
+            if (err instanceof DOMException && err.name === 'NotAllowedError') setSoundBlocked(true);
+          });
+        }
+      }
+      if (audioOnlyRef.current || !person?.isSpeaker) return;
       const entry: RemoteVideoTracks = {};
       if (peer.remoteTracks.camera && peer.remoteTracks.camera.readyState !== 'ended') {
         entry.camera = peer.remoteTracks.camera;
@@ -190,20 +201,26 @@ export function useRoomVideo({
           el.style.display = 'none';
           el.srcObject = new MediaStream([track]);
           if (!el.parentNode) document.body.appendChild(el);
-          el.play().catch(() => {});
           entry.remoteTracks.audioEl = el;
+          refreshP2PRemote();
           return;
         }
 
         const kind = entry.remoteTrackKinds[track.id] ?? (entry.remoteTracks.camera ? 'screen' : 'camera');
-        entry.remoteTracks[kind] = track;
-        track.onended = () => {
-          if (entry.remoteTracks[kind] === track) {
-            delete entry.remoteTracks[kind];
-            refreshP2PRemote();
-          }
+        const show = () => {
+          entry.remoteTracks[kind] = track;
+          refreshP2PRemote();
         };
-        refreshP2PRemote();
+        const hide = () => {
+          if (entry.remoteTracks[kind] !== track) return;
+          delete entry.remoteTracks[kind];
+          refreshP2PRemote();
+        };
+        // When the other side switches it off, the track here is muted. It does not end.
+        track.onmute = hide;
+        track.onunmute = show;
+        track.onended = hide;
+        show();
       };
 
       return entry;
@@ -216,13 +233,15 @@ export function useRoomVideo({
     if (!enabled || !sessionId) return;
     let cancelled = false;
     let retryTimer: number | undefined;
-    const audioElements = new Set<HTMLMediaElement>();
-    const room = new Room({ adaptiveStream: true, dynacast: true });
+    const audioElements = new Map<RemoteTrack, HTMLMediaElement>();
+    // The page switches the camera and microphone off. A lost connection must not, or nothing is left to send again.
+    const room = new Room({ adaptiveStream: true, dynacast: true, stopLocalTrackOnUnpublish: false });
     roomRef.current = room;
 
     const wantsTrack = (pub: RemoteTrackPublication) => !(audioOnlyRef.current && pub.kind === 'video');
 
     const refreshRemote = () => {
+      if (cancelled) return;
       const next: Record<string, RemoteVideoTracks> = {};
       room.remoteParticipants.forEach((p: RemoteParticipant) => {
         const entry: RemoteVideoTracks = {};
@@ -235,6 +254,12 @@ export function useRoomVideo({
       setRemoteVideo(next);
     };
 
+    /** Sends what we switched on before the room was ready, or were sharing when the connection was lost. */
+    const shareOurs = async () => {
+      const refused = await senderRef.current?.sync();
+      if (!cancelled && refused) setMessage(`Other people may not see or hear you: ${refused}`);
+    };
+
     room
       .on(RoomEvent.TrackPublished, (pub: RemoteTrackPublication) => {
         if (wantsTrack(pub)) pub.setSubscribed(true);
@@ -244,25 +269,37 @@ export function useRoomVideo({
           const el = track.attach();
           el.style.display = 'none';
           document.body.appendChild(el);
-          audioElements.add(el);
+          audioElements.set(track, el);
         }
         refreshRemote();
       })
       .on(RoomEvent.TrackUnsubscribed, (track: RemoteTrack) => {
-        track.detach().forEach((el) => {
-          audioElements.delete(el);
-          el.remove();
-        });
-        refreshRemote();
+        audioElements.get(track)?.remove();
+        audioElements.delete(track);
+        // The library still lists the track while it tells us it is gone, so look right after.
+        queueMicrotask(refreshRemote);
       })
       .on(RoomEvent.TrackMuted, refreshRemote)
       .on(RoomEvent.TrackUnmuted, refreshRemote)
       .on(RoomEvent.ParticipantDisconnected, refreshRemote)
       .on(RoomEvent.ActiveSpeakersChanged, (speakers) => setActiveSpeakers(speakers.map((s) => s.identity)))
+      .on(RoomEvent.AudioPlaybackStatusChanged, (playing: boolean) => setSoundBlocked(!playing))
       .on(RoomEvent.Reconnecting, () => setStatus('connecting'))
-      .on(RoomEvent.Reconnected, () => setStatus('connected'))
-      .on(RoomEvent.Disconnected, () => {
+      .on(RoomEvent.Reconnected, () => {
+        setStatus('connected');
+        void shareOurs();
+      })
+      .on(RoomEvent.Disconnected, (reason) => {
+        senderRef.current = null;
         if (cancelled) return;
+        if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+          // Connecting again would throw the other one out, which would then do the same to us, for ever.
+          setStatus('elsewhere');
+          setMessage(
+            'You opened this room in another tab or on another device, so video and sound moved there. Reload this page to use them here.',
+          );
+          return;
+        }
         setStatus('connecting');
         retryTimer = window.setTimeout(connect, 3000);
       });
@@ -291,6 +328,8 @@ export function useRoomVideo({
         setStatus('connected');
         setMessage(null);
         refreshRemote();
+        senderRef.current = createTrackSender(room, localTracksRef.current);
+        void shareOurs();
       } catch (err) {
         if (cancelled) return;
         setStatus('error');
@@ -306,14 +345,34 @@ export function useRoomVideo({
       window.clearTimeout(retryTimer);
       audioElements.forEach((el) => el.remove());
       room.removeAllListeners();
-      room.disconnect().catch(() => {});
+      room.disconnect(false).catch(() => {});
       roomRef.current = null;
+      senderRef.current = null;
       Array.from(peersRef.current.keys()).forEach(closePeer);
       setRemoteVideo({});
       setActiveSpeakers([]);
+      setSoundBlocked(false);
       setStatus('idle');
     };
   }, [enabled, sessionId, closePeer]);
+
+  // Browsers allow no sound before the first click, tap or key press on a page. Someone who opened a shared link
+  // has not done that yet, so start the sound when they do.
+  useEffect(() => {
+    if (!soundBlocked) return;
+    const start = () => {
+      setSoundBlocked(false);
+      const room = roomRef.current;
+      if (room?.state === 'connected') room.startAudio().catch(() => setSoundBlocked(true));
+      refreshP2PRemote();
+    };
+    document.addEventListener('click', start);
+    document.addEventListener('keydown', start);
+    return () => {
+      document.removeEventListener('click', start);
+      document.removeEventListener('keydown', start);
+    };
+  }, [soundBlocked, refreshP2PRemote]);
 
   // Handle incoming P2P WebRTC signaling over Kabmeet's WebSocket
   useEffect(() => {
@@ -422,27 +481,17 @@ export function useRoomVideo({
   }, [audioOnly, refreshP2PRemote]);
 
   const publish = useCallback(async (track: MediaStreamTrack, source: PublishSource): Promise<string | null> => {
-    localTracksRef.current[source] = track;
-    const room = roomRef.current;
-
-    if (room && room.state === 'connected') {
-      try {
-        await room.localParticipant.publishTrack(track, {
-          source: SOURCE_MAP[source],
-          simulcast: source === 'camera',
-          stopMicTrackOnMute: false,
-        });
-        return null;
-      } catch (err) {
-        return err instanceof Error ? err.message : 'The server did not allow this.';
-      }
-    }
-
-    if (statusRef.current === 'error') {
+    if (statusRef.current === 'error' || statusRef.current === 'elsewhere') {
       return 'Could not connect to media server.';
     }
+    localTracksRef.current[source] = track;
+    if (senderRef.current && roomRef.current?.state === 'connected') {
+      setMessage(null);
+      return senderRef.current.send(source);
+    }
 
-    // In direct P2P / unconfigured LiveKit mode, attach to active peers and succeed immediately
+    // Still connecting to LiveKit: it is sent as soon as the room is ready. Without LiveKit: attach it to
+    // the people who are here now.
     peersRef.current.forEach((peer) => {
       const existingSender = peer.senders[source];
       if (existingSender) {
@@ -457,11 +506,7 @@ export function useRoomVideo({
 
   const unpublish = useCallback(async (source: PublishSource) => {
     delete localTracksRef.current[source];
-    const room = roomRef.current;
-    if (room && room.state === 'connected') {
-      const pub = room.localParticipant.getTrackPublication(SOURCE_MAP[source]);
-      if (pub?.track) await room.localParticipant.unpublishTrack(pub.track, false).catch(() => {});
-    }
+    if (roomRef.current?.state === 'connected') await senderRef.current?.takeBack(source);
     peersRef.current.forEach((peer) => {
       const sender = peer.senders[source];
       if (sender) {
@@ -476,7 +521,7 @@ export function useRoomVideo({
   }, []);
 
   return useMemo(
-    () => ({ status, message, remoteVideo, activeSpeakers, publish, unpublish }),
-    [status, message, remoteVideo, activeSpeakers, publish, unpublish],
+    () => ({ status, message, remoteVideo, activeSpeakers, soundBlocked, publish, unpublish }),
+    [status, message, remoteVideo, activeSpeakers, soundBlocked, publish, unpublish],
   );
 }

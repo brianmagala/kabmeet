@@ -15,14 +15,9 @@ import {
   SIGN_IN_ROUTES,
   type AppRoute,
 } from '../lib/routes';
+import { readCsrfToken } from '../lib/csrf';
 
 export type { AppRoute };
-
-/** Reads the CSRF value the server put in a cookie. It is not secret: it only proves the request came from our own pages. */
-function readCsrfToken(): string | null {
-  const match = document.cookie.split('; ').find((c) => c.startsWith('kab_csrf='));
-  return match ? decodeURIComponent(match.slice('kab_csrf='.length)) : null;
-}
 
 const DEFAULT_SESSION_ID = 'sess-ml-python';
 
@@ -40,9 +35,11 @@ interface KabmeetContextValue {
   activeCommunitySlug: string | null;
   /** The event shown on the 'event' screen (its slug). */
   activeEventSlug: string | null;
+  /** The part of a page that has parts of its own (/kabstream/:section, /classes/:section), or null. */
+  section: string | null;
   navigate: (
     route: AppRoute,
-    opts?: { sessionId?: string; communitySlug?: string | null; eventSlug?: string | null; replace?: boolean },
+    opts?: { sessionId?: string; communitySlug?: string | null; eventSlug?: string | null; section?: string | null; replace?: boolean },
   ) => void;
 
   user: AuthUser | null;
@@ -67,6 +64,8 @@ interface KabmeetContextValue {
     nickname?: string | null;
     department?: string | null;
     avatarUrl?: string | null;
+    /** Only while the account has none. */
+    universityId?: string;
   }) => Promise<AuthUser>;
   siteFooter: SiteFooterConfig;
   updateSiteFooter: (payload: Omit<SiteFooterConfig, 'updatedAt'>) => Promise<SiteFooterConfig>;
@@ -95,6 +94,15 @@ const KabmeetContext = createContext<KabmeetContextValue | null>(null);
 const THEME_KEY = 'kabmeet-theme';
 const DATA_SAVER_KEY = 'kabmeet-data-saver';
 
+/** A choice kept on this device. Null when there is none, or when the browser blocks storage. */
+function savedPreference(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
 export function useKabmeet(): KabmeetContextValue {
   const ctx = useContext(KabmeetContext);
   if (!ctx) {
@@ -114,6 +122,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
   const [activeSessionId, setActiveSessionId] = useState<string>(initial?.sessionId ?? DEFAULT_SESSION_ID);
   const [activeCommunitySlug, setActiveCommunitySlug] = useState<string | null>(initial?.communitySlug ?? null);
   const [activeEventSlug, setActiveEventSlug] = useState<string | null>(initial?.eventSlug ?? null);
+  const [section, setSection] = useState<string | null>(initial?.section ?? null);
 
   // Where to go after sign-in when a signed-out person opened a link that needs an account.
   const returnToRef = useRef<string | null>(null);
@@ -124,9 +133,9 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
   const [adminConfigured, setAdminConfigured] = useState<boolean>(true);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
 
-  const [theme, setTheme] = useState<ThemeMode>('light');
-  const [explicitTheme, setExplicitTheme] = useState<boolean>(false);
-  const [dataSaver, setDataSaver] = useState<boolean>(false);
+  // Dark unless this device chose light. Read before the first paint, so a saved choice is never replaced.
+  const [theme, setTheme] = useState<ThemeMode>(() => (savedPreference(THEME_KEY) === 'light' ? 'light' : 'dark'));
+  const [dataSaver, setDataSaver] = useState<boolean>(() => savedPreference(DATA_SAVER_KEY) === 'true');
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [siteFooter, setSiteFooter] = useState<SiteFooterConfig>({
     tagline:
@@ -150,6 +159,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  // frame/Toasts.tsx shows them and takes them away when their time is over.
   const pushToast = useCallback(
     (message: string, tone: ToastItem['tone'] = 'info') => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -157,9 +167,8 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
         if (prev.some((t) => t.message === message)) return prev;
         return [...prev.slice(-2), { id, message, tone }];
       });
-      window.setTimeout(() => dismissToast(id), 4200);
     },
-    [dismissToast],
+    [],
   );
 
   // Monitor browser Network Information API for poor/slow network conditions
@@ -271,29 +280,6 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
     };
   }, [apiFetch]);
 
-  // Hydrate theme & data saver preferences
-  useEffect(() => {
-    try {
-      const savedTheme = window.localStorage.getItem(THEME_KEY);
-      if (savedTheme === 'light' || savedTheme === 'dark') {
-        setTheme(savedTheme);
-        setExplicitTheme(true);
-      }
-      if (window.localStorage.getItem(DATA_SAVER_KEY) === 'true') {
-        setDataSaver(true);
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-  }, []);
-
-  // Watch and Room default to dark unless the user manually toggled
-  useEffect(() => {
-    if (!explicitTheme) {
-      setTheme(route === 'watch' || route === 'room' ? 'dark' : 'light');
-    }
-  }, [route, explicitTheme]);
-
   useEffect(() => {
     const root = document.documentElement;
     if (theme === 'dark') {
@@ -308,7 +294,6 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
   }, [dataSaver]);
 
   const toggleTheme = useCallback(() => {
-    setExplicitTheme(true);
     setTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
       try {
@@ -352,17 +337,18 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
   const navigate = useCallback(
     (
       nextRoute: AppRoute,
-      opts?: { sessionId?: string; communitySlug?: string | null; eventSlug?: string | null; replace?: boolean },
+      opts?: { sessionId?: string; communitySlug?: string | null; eventSlug?: string | null; section?: string | null; replace?: boolean },
     ) => {
       const sessionId = opts?.sessionId ?? activeSessionIdRef.current;
       const communitySlug = opts && 'communitySlug' in opts ? (opts.communitySlug ?? null) : undefined;
       if (opts?.sessionId) setActiveSessionId(opts.sessionId);
       if (communitySlug !== undefined) setActiveCommunitySlug(communitySlug);
       if (opts && 'eventSlug' in opts) setActiveEventSlug(opts.eventSlug ?? null);
+      setSection(opts?.section ?? null);
       showNavigating();
       setRoute(nextRoute);
       const eventSlug = opts && 'eventSlug' in opts ? (opts.eventSlug ?? null) : activeEventSlugRef.current;
-      const path = buildPath(nextRoute, { sessionId, communitySlug: communitySlug ?? null, eventSlug });
+      const path = buildPath(nextRoute, { sessionId, communitySlug: communitySlug ?? null, eventSlug, section: opts?.section ?? null });
       if (path !== window.location.pathname) {
         window.history[opts?.replace ? 'replaceState' : 'pushState'](null, '', path);
       }
@@ -384,6 +370,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
       if (parsed.sessionId) setActiveSessionId(parsed.sessionId);
       setActiveCommunitySlug(parsed.communitySlug ?? null);
       setActiveEventSlug(parsed.eventSlug ?? null);
+      setSection(parsed.section ?? null);
       showNavigating();
       setRoute(parsed.route);
       if (mode === 'replace' && pathname !== window.location.pathname) {
@@ -478,6 +465,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
       nickname?: string | null;
       department?: string | null;
       avatarUrl?: string | null;
+      universityId?: string;
     }): Promise<AuthUser> => {
       const res = await apiFetch<{ user: AuthUser }>('/api/profile', {
         method: 'PATCH',
@@ -533,6 +521,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
       activeSessionId,
       activeCommunitySlug,
       activeEventSlug,
+      section,
       navigate,
       user,
       role: user?.role ?? 'VISITOR',
@@ -568,6 +557,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
       activeSessionId,
       activeCommunitySlug,
       activeEventSlug,
+      section,
       navigate,
       user,
       allowedRoutes,

@@ -47,7 +47,7 @@ test('the checklist fits one page by line count', () => {
 
 test('every port in livekit.yaml appears in the checklist', () => {
   const ports = yamlPorts();
-  assert.ok(ports.length >= 6, `expected to find at least 6 ports in livekit.yaml, found ${ports.length}`);
+  assert.ok(ports.length >= 5, `expected to find at least 5 ports in livekit.yaml, found ${ports.length}`);
   for (const port of ports) assert.ok(checklist.includes(String(port)), `port ${port} from livekit.yaml is missing from the checklist`);
 });
 

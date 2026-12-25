@@ -5,7 +5,7 @@ Kabale AI Club / IndabaX. One page. Tick each box as you go.
 Kabmeet needs a free video server called **LiveKit** that runs in the background. Students never leave Kabmeet; it carries their video quietly. Without it, camera, microphone and screen share cannot work.
 
 ## 2. What we need from IT
-- [ ] **A machine**: Linux with Docker and Docker Compose (the tools that run LiveKit), a public IP address, always on. About 2 CPU cores and 2 GB RAM for club-sized sessions; 4 cores for about 50 viewers.
+- [ ] **A machine**: Linux with Docker and Docker Compose (the tools that run LiveKit), a public IP address, always on. About 2 CPU cores and 2 GB RAM for club-sized sessions; 4 cores and 200 Mbps of upload for 100 viewers.
 - [ ] **Two DNS names** (web addresses): `video.<domain>` and `turn.<domain>`. They may point at the same machine.
 - [ ] **A TLS certificate** (the padlock for https) for both names. Let's Encrypt is free.
 - [ ] **The firewall ports** in the table below.
@@ -17,7 +17,7 @@ Kabmeet needs a free video server called **LiveKit** that runs in the background
 | 443 | TCP | https and `wss://` to the proxy (step 4) |
 | 7880 | TCP | Signalling (call set-up), behind the proxy |
 | 7881 | TCP | Media when UDP is blocked |
-| 50000-50200 | UDP | Media (the video itself) |
+| 7882 | UDP | Media (the video itself) |
 | 3478 | UDP | TURN (relay for strict networks) |
 | 5349 | TCP | TURN over TLS (passes most firewalls) |
 

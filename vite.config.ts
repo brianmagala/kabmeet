@@ -49,7 +49,14 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           importScripts: ['/push-sw.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
+          // More than a hundred pictures: each is fetched when it is first shown, then kept on the device.
+          globIgnores: ['stickers/**', 'gifs/**', 'emotes/**'],
           runtimeCaching: [
+            {
+              urlPattern: ({ url, sameOrigin }) => sameOrigin && /^\/(stickers|gifs|emotes)\//.test(url.pathname),
+              handler: 'StaleWhileRevalidate',
+              options: { cacheName: 'chat-pictures', expiration: { maxEntries: 400 } },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',

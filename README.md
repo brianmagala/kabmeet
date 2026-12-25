@@ -62,7 +62,8 @@ Kabmeet solves all four by combining **YouTube Live** (for large broadcasts), **
 | **Interactive Room** | Mic (`M`), Camera (`V`), Raise Hand (`H`), Desktop Screen Share, Mobile Slide/Photo Share, Live Captions, Chat/Work/People side drawers, Waiting Room, and Host Controls. |
 | **Chat, Q&A & Polls** | Switch between `Live chat` and `Top chat` (ranked by upvotes), pin key messages, filter blocked words, enforce slow mode, upvote Q&A questions, and run live multiple-choice polls. |
 | **Shared Workspace** | Real-time shared notes, collaborative task checklist, and multi-language code editor beside the video stream. |
-| **Virtual Classes** | Private lecturer-curated student allowlists (`email` or university ID), automatic attendance heartbeat logging, and CSV export. |
+| **Who Can Come In** | The organizer opens a session to anyone, or accepts people one by one. Classes let in the students on their list. See [Who can come into a session](#who-can-come-into-a-session). |
+| **Virtual Classes** | Each class has a list of registration numbers or emails. Students on it come straight in. Automatic attendance logging and CSV export. |
 | **User Profiles** | Edit full name, preferred nickname (shown in chat and room tiles), department, and upload/crop a custom profile avatar (`256×256`). |
 | **Low-Bandwidth & Mobile Ready** | **Data Saver mode** (360p / audio-first), PWA offline caching & install prompt, and custom **Kabmeet Signal Prism** network-aware loading states when connections are slow. |
 
@@ -74,13 +75,29 @@ All permissions are **strictly enforced on the server**—never just by hiding b
 
 | Role | What They Can Do |
 | :--- | :--- |
-| **Visitor** | Browse public **Discover** cards and community pages; sign in to participate. |
+| **Visitor** | Browse public **Discover** cards and community pages, and open the Watch page of sessions that are open to anyone; sign in to participate. |
 | **Member / Student** | Watch live streams and replays, send chat messages/stickers/reactions, ask and upvote Q&A, vote in polls, edit profile/nickname/avatar, join open rooms, and raise hand to speak. |
-| **Speaker** | Approved by a host or staff member to turn on microphone, camera, screen share, or slide sharing inside a room. |
+| **Speaker** | Approved by the organizer in the room to turn on microphone, camera, screen share, or slide sharing. |
 | **Moderator** | Pin or delete chat messages, toggle slow mode, lock chat, manage blocked words, and review reports. |
-| **Host** | Full live-room control: admit/deny waiting room guests, promote or demote speakers, mute or remove participants, and end a session for everyone. |
-| **Lecturer** | Create private virtual classes, upload/manage allowed student lists, monitor live attendance, and export attendance CSVs. |
-| **Admin** | Platform-wide governance: manage user accounts and roles, communities, featured sessions, and moderation reports. |
+| **Host** | Create sessions and control their own: choose who can come in, accept or decline requests, approve speakers, mute or remove participants, and end the session for everyone. |
+| **Lecturer** | The same for their own sessions, and create classes: keep the student list, follow attendance, and export it as CSV. |
+| **Admin** | Platform-wide governance: manage user accounts and roles, communities, featured sessions, and moderation reports. An admin is an organizer in every session. |
+
+### Who can come into a session
+
+The organizer is the person who created the session, or an admin. They choose who can come in when they create it, and can change it at any time in the Room, on the Watch page or in the Host Panel.
+
+| Choice | What happens |
+| :--- | :--- |
+| **Anyone** | People come straight in. A Room needs an account, the Watch page does not. |
+| **People I accept** (the default) | People sign in and send a request, and the organizer accepts or declines it. If the organizer is away, they get a notification. Someone who was accepted does not have to ask again for that session. |
+| **Class** | Students on the class list come straight in, and nobody has to accept them. Nobody else can open the class or ask to join. |
+
+- **A class list** holds registration numbers or emails. `2025/BCS/104`, `2025-bcs-104` and `2025 / BCS / 104` count as the same student. Lecturers paste the whole list, change it later with **Change students**, and can reuse the list of their last class with the same course code.
+- **Students type their registration number themselves, and Kabmeet does not check it against university records.** A number works for one account only and can be set once. If a student cannot get in, add the email of their account to the list.
+- **Someone who is removed stays out** of that session, in every tab, until the organizer lets them back in.
+- **People come in as viewers.** Camera, microphone and screen share work for the organizer, and for people the organizer approves after they raise a hand.
+- **Replays** follow the same choice as the live session.
 
 ---
 
@@ -170,9 +187,9 @@ Student / Lecturer Browser or Phone (HTTPS / WSS)
 
 If you want to launch the interactive Kabmeet application immediately without Docker:
 
-1. **Install dependencies** (from the repository root):
+1. **Install dependencies** from the repository root, with [Bun](https://bun.sh) (it uses the committed `bun.lock`):
    ```bash
-   npm install
+   bun install
    ```
 2. **Configure environment variables**:
    ```bash
@@ -252,7 +269,7 @@ For Nginx reverse-proxy SSL setup, UDP port ranges for LiveKit/coturn, and daily
 
 Camera, microphone and screen sharing in Kabmeet run on **LiveKit**, a free, open-source video server that you host yourself. Everything stays on the Kabmeet site: students never leave it, and no third-party meeting app or page is involved.
 
-**Without LiveKit, Kabmeet still runs** (chat, hands, polls, Q&A, the workspace, events, badges), but camera, microphone and screen share all fail together with "Video is not configured on this server". Setting it up is what turns them on.
+**Without LiveKit, Kabmeet still runs**, and small rooms still have camera, microphone and screen share: the browsers send them straight to each other. Every speaker then uploads a separate copy for each viewer, so this suits a handful of people. For a class, set up LiveKit.
 
 **Hand [`docs/IT-CHECKLIST.pdf`](docs/IT-CHECKLIST.pdf) to IT.** It is a one-page checklist (source: [`docs/IT-CHECKLIST.md`](docs/IT-CHECKLIST.md)) that a system administrator can follow without help. After IT sends back the three values, run `npm run check:video`: it says in plain words whether video is ready.
 
@@ -280,7 +297,7 @@ You do not download it by hand. Docker fetches it for you when you run the Compo
 | A second DNS name for TURN, for example `turn.kab.ac.ug` (can point at the same machine) | Lets students on strict campus networks connect |
 | A TLS certificate for those names (Let's Encrypt is free) | Required for https and TURN over TLS |
 | Open firewall ports (table below) | Video travels on these |
-| About 2 CPU cores and 2 GB RAM for a club-sized session; 4 cores for around 50 viewers | Measure before a big event |
+| About 2 CPU cores and 2 GB RAM for a club-sized session; 4 cores and 200 Mbps of upload for 100 viewers | Measure before a big event |
 
 ### Where to run it
 | Option | Best for | Catch |
@@ -318,7 +335,7 @@ Kabmeet and LiveKit can run on the same machine or on two. If the **site is show
 | :--- | :--- | :--- |
 | 443 (or your proxy port) | TCP | https and `wss://` signalling (proxied to 7880) |
 | 7881 | TCP | Video when UDP is blocked |
-| 50000-50200 | UDP | Video |
+| 7882 | UDP | Video |
 | 3478 | UDP | TURN |
 | 5349 | TCP | TURN over TLS (gets through most campus firewalls) |
 
@@ -343,7 +360,7 @@ More detail on ports, TURN and capacity is in [docs/DEPLOYMENT.md](docs/DEPLOYME
 | :--- | :--- |
 | `APP_URL` | Public URL where the app is hosted |
 | `ADMIN_PASSCODE` | Optional passcode for claiming the first Admin user (leave empty for interactive claim) |
-| `LIVEKIT_URL` | The `wss://` address **browsers** use to reach LiveKit. Empty = video off. See [Live Video](#live-video-the-video-server-you-need-livekit) |
+| `LIVEKIT_URL` | The `wss://` address **browsers** use to reach LiveKit. Empty = browsers connect straight to each other, for small rooms only. See [Live Video](#live-video-the-video-server-you-need-livekit) |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | The key pair from `livekit-server generate-keys`; must match `infra/livekit/livekit.yaml` |
 | `LIVEKIT_API_URL` | Optional: address the Kabmeet **server** uses (for example `http://localhost:7880` when on the same machine) |
 | `EMBED_ORIGINS` | Sites allowed to show Kabmeet in an iframe. Default `https://ai.kab.ac.ug`; blank = no other site |
@@ -406,7 +423,8 @@ Kabmeet is engineered specifically for **university campus networks and mobile s
 ## Security, Privacy & Safe Use
 
 - **Server-Side RBAC**: Every REST route and WebSocket event verifies the caller's role and session membership on the server (`401` when unauthenticated, `403` when unauthorized).
-- **Private Virtual Classes**: Non-enrolled users cannot view, join, or fetch chat/attendance for private classes.
+- **Entry Is Decided on the Server**: Someone who was not let into a session receives none of its chat, notes, names or video, and cannot write to it. The rules are in one file, `server/access.ts`.
+- **Private Virtual Classes**: Only students on the class list can open a class. The list itself is sent to the lecturer only.
 - **Moderation & Safety**: Hosts and moderators can lock chat, enable slow mode, block words, mute/remove disruptive peers, and handle user reports.
 - **Campus Data Ownership**: User accounts, attendance logs, chat history, and recordings stay on university servers—never sold or hosted on third-party video clouds.
 - **No Committed Secrets**: Keep `.env` files local; rotate `SESSION_SECRET`, `LIVEKIT_API_SECRET`, and `MINIO_SECRET_KEY` before production deployment.

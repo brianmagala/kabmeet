@@ -1,0 +1,60 @@
+/* Camera check, player, room and ambient light. The stage is dark in both themes, like every player. */
+
+/* ---- Camera check ---- */
+.kab-preview {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--indaba-deep-green) 65%, var(--night-forest)), var(--night-forest) 70%);
+}
+.kab-switch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  min-height: 4.5rem;
+  padding: 0.5rem 0.25rem;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  transition:
+    transform var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) linear,
+    border-color var(--motion-fast) linear;
+}
+.kab-switch[aria-pressed="true"] {
+  border-color: var(--accent-text);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text-primary);
+}
+.kab-switch:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.kab-switch:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+@media (hover: hover) {
+  .kab-switch:hover:not(:disabled) {
+    border-color: var(--accent-text);
+  }
+}
+
+/* The microphone bar: small blocks, as in a terminal. Only the fill moves. */
+.kab-meter {
+  position: relative;
+  height: 0.875rem;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--border-subtle);
+  mask-image: repeating-linear-gradient(90deg, #000 0 7px, transparent 7px 10px);
+}
+.kab-meter-fill {
+  position: absolute;
+  inset: 0;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 90ms linear;
+  background: linear-gradient(90deg, var(--accent-text) 60%, var(--amber-gold) 85%, var(--live-red));
+}

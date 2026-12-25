@@ -1,4 +1,14 @@
 @import "tailwindcss";
+/* In a layer, so that a utility class on an element (hidden, h-10) counts more than the shared look. */
+@import "./styles/motion.css" layer(components);
+@import "./styles/ui.css" layer(components);
+@import "./styles/look.css" layer(components);
+@import "./styles/chat.css";
+@import "./styles/watch.css";
+@import "./styles/kabstream.css";
+@import "./styles/classrooms.css";
+@import "./styles/clubs.css";
+@import "./styles/rewards.css";
 
 /* Self-hosted fonts: latin subset, swap so text shows at once in the fallback font. */
 @font-face {
@@ -81,7 +91,8 @@
   --kab-blue: #0072bb;
   --sun-yellow: #f5ec1e;
   --amber-gold: #f6a623;
-  --live-red: #e5484d;
+  /* LIVE and deleting only. White text on it is readable. Red text uses --danger-text (text-live-red). */
+  --live-red: #d6343b;
   --night-forest: #0a1f1a;
   --mist: #f2f7f5;
   --line-green-gray: #d5e3de;
@@ -91,16 +102,20 @@
   --bg-surface-elevated: #ffffff;
   --text-primary: var(--night-forest);
   --text-muted: #3a544d;
+  --danger-text: #b3261e;
+  --focus: var(--kab-blue);
   --border-subtle: var(--line-green-gray);
 }
 
 .dark {
-  --bg-canvas: var(--night-forest);
-  --bg-surface: #0e2e27;
-  --bg-surface-elevated: #123a31;
-  --text-primary: var(--mist);
-  --text-muted: #b6cec7;
-  --border-subtle: rgba(213, 227, 222, 0.18);
+  --bg-canvas: #07120e;
+  --bg-surface: #0c1d17;
+  --bg-surface-elevated: #11281f;
+  --text-primary: #ecf5f1;
+  --text-muted: #a4beb4;
+  --danger-text: #ff8d90;
+  --focus: var(--sun-yellow);
+  --border-subtle: rgba(196, 230, 216, 0.15);
 }
 
 @theme inline {
@@ -110,6 +125,7 @@
   --color-sun-yellow: var(--sun-yellow);
   --color-amber-gold: var(--amber-gold);
   --color-live-red: var(--live-red);
+  --text-color-live-red: var(--danger-text);
   --color-night-forest: var(--night-forest);
   --color-mist: var(--mist);
   --color-line-green-gray: var(--line-green-gray);
@@ -145,7 +161,7 @@
   }
 
   *:focus-visible {
-    outline: 2px solid var(--sun-yellow);
+    outline: 2px solid var(--focus);
     outline-offset: 2px;
   }
 }
@@ -299,44 +315,22 @@
   }
 }
 
-/* ---- 2. Top thread: thin Signal Green bar with Sun Yellow head below the header ---- */
+/* ---- 2. The running edge of the header: a page or an answer is on its way ---- */
 .kab-top-thread {
-  background: color-mix(in srgb, var(--indaba-deep-green) 72%, transparent);
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  overflow: hidden;
 }
 .kab-top-thread-sweep {
-  position: relative;
   height: 100%;
   width: 36%;
-  border-radius: 9999px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--indaba-deep-green) 22%,
-    var(--signal-green) 88%,
-    var(--sun-yellow) 100%
-  );
-  animation: kab-top-thread-move 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  background: linear-gradient(90deg, transparent, var(--accent-text) 85%, var(--text-primary));
+  animation: kab-top-thread-move 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 .kab-top-thread-slow .kab-top-thread-sweep {
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--amber-gold) 30%,
-    var(--sun-yellow) 92%,
-    var(--signal-green) 100%
-  );
+  background: linear-gradient(90deg, transparent, var(--amber-gold) 85%, var(--sun-yellow));
   animation-duration: 1.9s;
-}
-.kab-top-thread-head {
-  position: absolute;
-  right: -2px;
-  top: 50%;
-  width: 7px;
-  height: 7px;
-  border-radius: 9999px;
-  background: var(--sun-yellow);
-  box-shadow: 0 0 8px var(--sun-yellow);
-  transform: translateY(-50%);
 }
 @keyframes kab-top-thread-move {
   0% {
@@ -657,8 +651,10 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
 }

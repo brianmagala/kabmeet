@@ -19,6 +19,11 @@ describe('parsePath', () => {
     assert.equal(parsePath('/leaderboard')?.route, 'leaderboard');
     assert.equal(parsePath('/events')?.route, 'events');
     assert.deepEqual(parsePath('/events/indabax-kabale-day'), { route: 'event', eventSlug: 'indabax-kabale-day' });
+    assert.deepEqual(parsePath('/kabstream'), { route: 'kabstream', section: null });
+    assert.deepEqual(parsePath('/kabstream/cyber'), { route: 'kabstream', section: 'cyber' });
+    assert.deepEqual(parsePath('/classes/bcs-123'), { route: 'classes', section: 'bcs-123' });
+    assert.equal(parsePath('/streaks')?.route, 'streaks');
+    assert.equal(parsePath('/check')?.route, 'check');
   });
 
   test('ignores a trailing slash and rejects unknown or malformed addresses', () => {
@@ -34,10 +39,10 @@ describe('parsePath', () => {
 
 describe('buildPath', () => {
   test('is the inverse of parsePath', () => {
-    for (const path of ['/', '/communities', '/communities/kab-ai', '/watch', '/watch/s1', '/room/s1', '/classes', '/host', '/profile', '/admin', '/auth', '/leaderboard', '/events', '/events/indabax-kabale-day']) {
+    for (const path of ['/', '/communities', '/communities/kab-ai', '/watch', '/watch/s1', '/room/s1', '/classes', '/host', '/profile', '/admin', '/auth', '/leaderboard', '/events', '/events/indabax-kabale-day', '/kabstream', '/kabstream/cyber', '/classes/bcs-123', '/streaks', '/check']) {
       const parsed = parsePath(path)!;
       assert.equal(
-        buildPath(parsed.route, { sessionId: parsed.sessionId, communitySlug: parsed.communitySlug, eventSlug: parsed.eventSlug }),
+        buildPath(parsed.route, { sessionId: parsed.sessionId, communitySlug: parsed.communitySlug, eventSlug: parsed.eventSlug, section: parsed.section }),
         path,
       );
     }

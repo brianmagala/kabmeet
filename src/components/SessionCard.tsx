@@ -379,7 +379,7 @@ export function SessionCard({
             type="button"
             onClick={handleJoinClick}
             busy={showJoining}
-            busyLabel="Joining..."
+            busyLabel="Opening..."
             className="h-10 flex-1 rounded-full bg-signal-green px-4 text-xs font-semibold text-night-forest transition-transform duration-150 hover:brightness-95 active:scale-[0.98]"
           >
             {session.mode === 'ROOM' ? (
@@ -387,7 +387,13 @@ export function SessionCard({
             ) : (
               <Play className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
             )}
-            <span>{session.status === 'REPLAY' ? 'Watch replay' : 'Join'}</span>
+            <span>
+              {session.entry && session.entry !== 'in'
+                ? 'Ask to join'
+                : session.status === 'REPLAY'
+                  ? 'Watch replay'
+                  : 'Join'}
+            </span>
           </PillPulseButton>
 
           {session.status === 'UPCOMING' && onToggleRemind && (

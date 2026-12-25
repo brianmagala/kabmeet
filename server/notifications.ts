@@ -20,7 +20,8 @@ import {
   type NotificationPrefs,
   type NotificationsResponse,
 } from '../src/shared/notifications';
-import { store, type StoredPushSubscription, type StoredUser } from './store';
+import { isEnrolled } from './access';
+import { store, type StoredPushSubscription } from './store';
 import type { KabSession } from '../src/types/kabmeet';
 
 // web-push is a CommonJS package; require it the same way under tsx, node and the bundler.
@@ -236,12 +237,6 @@ export function notifySessionLive(session: KabSession): void {
   }
 }
 
-function enrolled(session: KabSession, user: StoredUser): boolean {
-  const email = user.email.toLowerCase();
-  const uni = user.universityId?.toLowerCase();
-  return session.allowedStudents.some((e) => e.toLowerCase() === email || (uni !== undefined && e.toLowerCase() === uni));
-}
-
 /** Sessions that start within 10 minutes: tell people who asked, and enrolled students of private classes. */
 export function runClassSoonSweep(now: Date = new Date()): number {
   let sent = 0;
@@ -251,7 +246,7 @@ export function runClassSoonSweep(now: Date = new Date()): number {
     if (startsIn <= 0 || startsIn > 10 * 60_000) continue;
     if (!firstTime(`soon:${s.id}:${s.scheduledAt}`)) continue;
     const ids = new Set<string>(store.state.reminders[s.id] ?? []);
-    if (s.isPrivateClass) for (const u of store.state.users) if (u.isActive && enrolled(s, u)) ids.add(u.id);
+    if (s.isPrivateClass) for (const u of store.state.users) if (u.isActive && isEnrolled(s, u)) ids.add(u.id);
     ids.delete(s.hostId);
     const minutes = Math.max(1, Math.round(startsIn / 60_000));
     for (const id of ids) {
@@ -264,6 +259,20 @@ export function runClassSoonSweep(now: Date = new Date()): number {
 
 export function notifyHandApproved(userId: string, session: KabSession): void {
   notify(userId, { kind: 'hand-approved', title: 'The host approved your hand', body: `You can speak now in ${session.title}.`, href: `/room/${session.id}` });
+}
+
+const REQUEST_QUIET_MS = 2 * 60_000;
+const lastRequestAt = new Map<string, number>();
+
+/**
+ * Someone asks to come in while the organizer is not there to see it. At most one every two minutes per session:
+ * the page it opens shows everyone who is waiting.
+ */
+export function notifyJoinRequest(session: KabSession, name: string, now: Date = new Date()): void {
+  if (now.getTime() - (lastRequestAt.get(session.id) ?? 0) < REQUEST_QUIET_MS) return;
+  lastRequestAt.set(session.id, now.getTime());
+  const href = session.mode === 'WATCH' ? watchPath(session) : `/room/${session.id}`;
+  notify(session.hostId, { kind: 'join-request', title: `${name} asks to come in`, body: session.title, href }, now);
 }
 
 let sweepTimer: ReturnType<typeof setInterval> | null = null;

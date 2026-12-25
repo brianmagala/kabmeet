@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
+  BookOpen,
   Captions,
+  CircleHelp,
   ExternalLink,
   Hand,
   ImagePlus,
@@ -11,13 +14,13 @@ import {
   MicOff,
   MonitorUp,
   PhoneOff,
-  Send,
   ShieldCheck,
   UserCheck,
   UserMinus,
   Users,
   Video,
   VideoOff,
+  Volume2,
   VolumeX,
 } from 'lucide-react';
 import { Emoji } from '../components/Emoji';
@@ -26,15 +29,24 @@ import { useKabmeet } from '../context/KabmeetContext';
 import { useSessionRealtime } from '../hooks/useSessionRealtime';
 import { WorkspacePanel } from '../components/WorkspacePanel';
 import { KabmeetLoadingCard } from '../components/KabmeetLoader';
-import { HopDots, LensLoader, SignalBars, ThreadLoader } from '../components/KabmeetMoments';
+import { EntryChoice, JoinRequests, SessionDoor } from '../components/SessionEntry';
+import { LensLoader, SignalBars } from '../components/KabmeetMoments';
 import {
   FloatingReactionsOverlay,
   ReactionBar,
   useDoubleTapLike,
 } from '../components/EmojiReactions';
+import { ChatPanel } from '../components/chat/ChatPanel';
+import { ClassroomPanel } from '../components/classroom/ClassroomPanel';
+import { LessonBar } from '../components/classroom/LessonBar';
+import { StillSender } from '../components/kabstream/StillSender';
+import { PollsPanel } from '../components/session/PollsPanel';
+import { QuestionsPanel } from '../components/session/QuestionsPanel';
 import type { KabSession } from '../types/kabmeet';
 import { useRoomVideo } from '../video/useRoomVideo';
 import { RemoteVideo } from '../video/RemoteVideo';
+
+type SidePanel = 'none' | 'class' | 'chat' | 'questions' | 'polls' | 'workspace' | 'people';
 
 export function RoomPage() {
   const {
@@ -57,8 +69,7 @@ export function RoomPage() {
     queuedCount,
     sendingChat,
     accessDenied,
-    declinedMessage,
-    clearDeclined,
+    askToJoin,
     setSignalHandler,
     clientId,
     state,
@@ -71,8 +82,7 @@ export function RoomPage() {
   const [camOn, setCamOn] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
   const [captionsOn, setCaptionsOn] = useState(false);
-  const [sidePanel, setSidePanel] = useState<'none' | 'chat' | 'workspace' | 'people'>('chat');
-  const [chatInput, setChatInput] = useState('');
+  const [sidePanel, setSidePanel] = useState<SidePanel>('chat');
   const [activeVideoStream, setActiveVideoStream] = useState<MediaStream | null>(null);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [mediaActionOpenTab, setMediaActionOpenTab] = useState(false);
@@ -127,20 +137,26 @@ export function RoomPage() {
     loadSession();
   }, [loadSession]);
 
-  // Enter room once WebSocket connects (guests go to waiting room automatically on server)
+  /** After a lesson started or ended: the new details, without closing the room and its video for a moment. */
+  const refreshDetails = useCallback(() => {
+    apiFetch<{ session: KabSession }>(`/api/sessions/${activeSessionId}`)
+      .then((res) => setSession(res.session))
+      .catch(() => {});
+  }, [apiFetch, activeSessionId]);
+
+  // Take a seat, or send the request to the organizer. Once per connection, and again when we are let in or sent out.
+  // After a "no" nothing is sent until the person asks again (SessionDoor).
+  const entry = state?.entry ?? session?.entry;
+  const userId = user?.id;
   useEffect(() => {
-    if (connected && user && session) {
-      emit('room:join', {
-        micOn: false,
-        camOn: false,
-        requireWaitingRoom: !session.isPrivateClass,
-      });
+    if (clientId && userId && (state?.entry === 'in' || state?.entry === 'ask')) {
+      emit('room:join', { micOn: false, camOn: false });
     }
-  }, [connected, user, session, emit]);
+  }, [clientId, userId, state?.entry, emit]);
 
   // Automatic attendance tracking when inside a private class room
   useEffect(() => {
-    if (!session?.isPrivateClass || !user) return;
+    if (!session?.isPrivateClass || !user || entry !== 'in') return;
     const ping = () => {
       apiFetch(`/api/classes/${session.id}/attendance/ping`, { method: 'POST' })
         .then(() => {
@@ -154,7 +170,7 @@ export function RoomPage() {
     ping();
     const id = window.setInterval(ping, 15_000);
     return () => window.clearInterval(id);
-  }, [session?.id, session?.isPrivateClass, user, apiFetch]);
+  }, [session?.id, session?.isPrivateClass, entry, user, apiFetch, pushToast]);
 
   const myParticipant = useMemo(() => {
     if (!state || !clientId) return null;
@@ -166,11 +182,6 @@ export function RoomPage() {
       void refreshSession();
     }
   }, [myParticipant, user, refreshSession]);
-
-  const amWaiting = useMemo(() => {
-    if (!state || !clientId) return false;
-    return state.waitingRoom.some((w) => w.clientId === clientId);
-  }, [state, clientId]);
 
   const sendSignal = useCallback(
     (
@@ -189,7 +200,7 @@ export function RoomPage() {
   // Real video: connect via LiveKit when configured, or direct P2P WebRTC over /ws otherwise.
   const video = useRoomVideo({
     sessionId: activeSessionId,
-    enabled: Boolean(session && myParticipant && !amWaiting),
+    enabled: Boolean(session && myParticipant && !state?.endedForAll),
     audioOnly: dataSaver,
     apiFetch,
     clientId,
@@ -225,7 +236,7 @@ export function RoomPage() {
     } else {
       videoEl.srcObject = null;
     }
-  }, [activeVideoStream, camOn, screenSharing]);
+  }, [activeVideoStream, camOn, screenSharing, myParticipant?.clientId]);
 
   // Real Web Audio volume meter when mic is enabled so Sun Yellow speaker ring responds to voice
   useEffect(() => {
@@ -269,6 +280,69 @@ export function RoomPage() {
       ctx?.close().catch(() => {});
     };
   }, [micOn, emit]);
+
+  // Switching off: other people stop getting it first, so they never see a black picture.
+  const { unpublish } = video;
+  const stopCamera = useCallback(async () => {
+    const gone = unpublish('camera');
+    cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
+    cameraStreamRef.current = null;
+    if (!screenStreamRef.current) setActiveVideoStream(null);
+    setCamOn(false);
+    emit('room:media_state', { camOn: false });
+    await gone;
+  }, [unpublish, emit]);
+
+  const stopMic = useCallback(async () => {
+    const gone = unpublish('microphone');
+    audioStreamRef.current?.getTracks().forEach((t) => t.stop());
+    audioStreamRef.current = null;
+    setMicOn(false);
+    emit('room:media_state', { micOn: false, speaking: false });
+    await gone;
+  }, [unpublish, emit]);
+
+  const stopScreen = useCallback(async () => {
+    const gone = unpublish('screen');
+    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    screenStreamRef.current = null;
+    setActiveVideoStream(cameraStreamRef.current);
+    setScreenSharing(false);
+    emit('room:media_state', { screenSharing: false });
+    await gone;
+  }, [unpublish, emit]);
+
+  // Null while a lost connection is coming back: we do not know yet, so keep everything as it is.
+  const maySpeak: boolean | null =
+    !user || accessDenied || (state && state.entry !== 'in') || state?.endedForAll || video.status === 'elsewhere'
+      ? false
+      : (myParticipant?.isSpeaker ?? null);
+  const mutedByHost = Boolean(myParticipant?.mutedByHost);
+
+  // Follow the host: muted, sent back to the viewers, removed or session ended also means our own devices go off.
+  useEffect(() => {
+    if (maySpeak === false && (micOn || camOn || screenSharing || sharedSlideUrl)) {
+      if (micOn) void stopMic();
+      if (camOn) void stopCamera();
+      if (screenSharing) void stopScreen();
+      setSharedSlideUrl(null);
+      if (myParticipant && !myParticipant.isSpeaker) {
+        pushToast('You are a viewer now, so you stopped sharing. Raise your hand to speak again.', 'info');
+      }
+    } else if (mutedByHost && micOn) {
+      void stopMic();
+      pushToast('You were muted by the host.', 'info');
+    }
+  }, [
+    maySpeak, mutedByHost, micOn, camOn, screenSharing, sharedSlideUrl, myParticipant, stopMic, stopCamera, stopScreen, pushToast,
+  ]);
+
+  // Coming back after a lost connection gives us a new seat: tell everyone what we are still sharing.
+  useEffect(() => {
+    if (maySpeak && (micOn || camOn || screenSharing || sharedSlideUrl)) {
+      emit('room:media_state', { micOn, camOn, screenSharing, sharedSlideUrl });
+    }
+  }, [myParticipant?.clientId]);
 
   // Toggle Camera independently with relaxed constraints & fallback
   const toggleCamera = useCallback(async () => {
@@ -324,16 +398,9 @@ export function RoomPage() {
         setMediaStarting(null);
       }
     } else {
-      await video.unpublish('camera');
-      cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
-      cameraStreamRef.current = null;
-      if (!screenSharing) {
-        setActiveVideoStream(null);
-      }
-      setCamOn(false);
-      emit('room:media_state', { camOn: false });
+      await stopCamera();
     }
-  }, [camOn, screenSharing, dataSaver, myParticipant?.isSpeaker, emit, pushToast, video]);
+  }, [camOn, screenSharing, dataSaver, myParticipant?.isSpeaker, emit, pushToast, video, stopCamera]);
 
   // Toggle Microphone independently of Camera
   const toggleMic = useCallback(async () => {
@@ -346,8 +413,9 @@ export function RoomPage() {
       return;
     }
     setMediaNotice(null);
-    const next = !micOn;
-    if (next) {
+    if (micOn) {
+      await stopMic();
+    } else {
       const existingTracks = audioStreamRef.current?.getAudioTracks() ?? [];
       if (existingTracks.length === 0 || existingTracks.every((t) => t.readyState === 'ended')) {
         if (!navigator.mediaDevices?.getUserMedia) {
@@ -384,14 +452,10 @@ export function RoomPage() {
           t.enabled = true;
         });
       }
-    } else {
-      await video.unpublish('microphone');
-      audioStreamRef.current?.getTracks().forEach((t) => t.stop());
-      audioStreamRef.current = null;
+      setMicOn(true);
+      emit('room:media_state', { micOn: true, speaking: false });
     }
-    setMicOn(next);
-    emit('room:media_state', { micOn: next, speaking: false });
-  }, [micOn, myParticipant?.isSpeaker, myParticipant?.mutedByHost, emit, pushToast, video]);
+  }, [micOn, myParticipant?.isSpeaker, myParticipant?.mutedByHost, emit, pushToast, video, stopMic]);
 
   const handlePickSlideImage = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -467,13 +531,7 @@ export function RoomPage() {
         screenStreamRef.current?.getTracks().forEach((t) => t.stop());
         screenStreamRef.current = display;
         setActiveVideoStream(display);
-        display.getVideoTracks()[0].onended = () => {
-          void video.unpublish('screen');
-          screenStreamRef.current = null;
-          setScreenSharing(false);
-          setActiveVideoStream(cameraStreamRef.current);
-          emit('room:media_state', { screenSharing: false });
-        };
+        display.getVideoTracks()[0].onended = () => void stopScreen();
         setScreenSharing(true);
         emit('room:media_state', { screenSharing: true });
       } catch (err) {
@@ -509,14 +567,9 @@ export function RoomPage() {
         setMediaStarting(null);
       }
     } else {
-      await video.unpublish('screen');
-      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current = null;
-      setActiveVideoStream(cameraStreamRef.current);
-      setScreenSharing(false);
-      emit('room:media_state', { screenSharing: false });
+      await stopScreen();
     }
-  }, [screenSharing, sharedSlideUrl, myParticipant?.isSpeaker, emit, pushToast, video]);
+  }, [screenSharing, sharedSlideUrl, myParticipant?.isSpeaker, emit, pushToast, video, stopScreen]);
 
   const toggleRaiseHand = useCallback(() => {
     if (!myParticipant) return;
@@ -639,16 +692,25 @@ export function RoomPage() {
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
         <div className="rounded-xl border border-live-red/40 bg-surface p-8">
           <h1 className="font-display text-2xl font-bold uppercase text-live-red">
-            Room access denied
+            You cannot open this room
           </h1>
           <p className="mt-2 text-sm text-muted">{accessDenied || error || 'Session not found.'}</p>
-          <button
-            type="button"
-            onClick={() => navigate('discover')}
-            className="mt-5 h-10 rounded-full bg-signal-green px-6 text-xs font-semibold text-night-forest"
-          >
-            Back to Discover
-          </button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="h-11 rounded-full bg-signal-green px-6 text-xs font-semibold text-night-forest"
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('discover')}
+              className="h-11 rounded-full border border-border px-5 text-xs font-medium hover:bg-background"
+            >
+              Back to Discover
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -674,145 +736,9 @@ export function RoomPage() {
     );
   }
 
-  const approvalRequired =
-    (state?.requireApproval ?? session.requireApproval ?? true) && !session.isPrivateClass;
-
-  if (!user && approvalRequired) {
+  if (entry && entry !== 'in') {
     return (
-      <div className="mx-auto max-w-lg px-4 py-14 text-center">
-        <div className="rounded-xl border border-border bg-surface p-6 shadow-sm sm:p-8">
-          <Lock className="mx-auto h-9 w-9 text-amber-gold" strokeWidth={2} />
-          <h1 className="mt-4 font-display text-2xl font-bold uppercase">Permission required</h1>
-          <p className="mt-2 text-sm text-muted">
-            The organizer (<strong>{session.hostName}</strong>) decides who enters{' '}
-            <strong>{session.title}</strong>. Sign in to ask permission to join.
-          </p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => navigate('auth')}
-              className="inline-flex h-10 items-center justify-center rounded-full bg-signal-green px-6 text-xs font-semibold text-night-forest"
-            >
-              Sign in to ask permission
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('discover')}
-              className="inline-flex h-10 items-center justify-center rounded-full border border-border px-5 text-xs font-medium text-foreground hover:bg-background"
-            >
-              Back to Discover
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (declinedMessage && !myParticipant && !isOrganizer) {
-    return (
-      <div className="mx-auto max-w-lg px-4 py-14 text-center">
-        <div className="rounded-xl border border-live-red/40 bg-surface p-6 shadow-sm sm:p-8">
-          <ShieldCheck className="mx-auto h-9 w-9 text-live-red" strokeWidth={2} />
-          <h1 className="mt-4 font-display text-2xl font-bold uppercase text-live-red">
-            Request not accepted
-          </h1>
-          <p className="mt-2 text-sm text-muted">
-            {declinedMessage} Only the organizer (<strong>{session.hostName}</strong>) can accept
-            viewers into this session.
-          </p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                clearDeclined();
-                emit('room:join', {
-                  micOn: false,
-                  camOn: false,
-                  requireWaitingRoom: true,
-                  forceRequest: true,
-                });
-              }}
-              className="inline-flex h-10 items-center justify-center rounded-full bg-signal-green px-5 text-xs font-semibold text-night-forest"
-            >
-              Ask permission again
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('discover')}
-              className="inline-flex h-10 items-center justify-center rounded-full border border-border px-5 text-xs font-medium text-foreground hover:bg-background"
-            >
-              Back to Discover
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (amWaiting || (!isOrganizer && approvalRequired && !myParticipant)) {
-    const hostInRoom = (state?.participants ?? []).some(
-      (p) => p.userId === session.hostId || p.role === 'ADMIN',
-    );
-    return (
-      <div className="mx-auto max-w-lg px-4 py-14 text-center">
-        <div className="rounded-xl border border-border bg-surface p-6 shadow-sm sm:p-8">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <SignalBars
-              level={!connected ? 'reconnecting' : hostInRoom ? 'strong' : 'weak'}
-              label={!connected ? 'Reconnecting' : hostInRoom ? 'Organizer online' : 'Organizer not in room'}
-            />
-            <span className="rounded-full bg-background px-2.5 py-1 font-mono text-[11px] uppercase tracking-wider text-muted">
-              {(state?.waitingRoom ?? []).length} waiting
-            </span>
-          </div>
-          <ThreadLoader
-            fromLabel="YOU"
-            toLabel="HOST"
-            className="mx-auto max-w-sm py-2"
-          />
-          <h1 className="mt-4 font-display text-2xl font-bold uppercase">
-            Waiting for organizer permission
-          </h1>
-          <p className="mt-2 text-sm text-muted">
-            {hostInRoom ? (
-              <>
-                You asked <strong>{session.hostName}</strong> for permission to enter{' '}
-                <strong>{session.title}</strong>. Hang tight—they can accept or decline your
-                request now.
-              </>
-            ) : (
-              <>
-                You asked <strong>{session.hostName}</strong> for permission to enter{' '}
-                <strong>{session.title}</strong>, and they have not opened the room yet.
-              </>
-            )}
-          </p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-            {!amWaiting && (
-              <button
-                type="button"
-                onClick={() =>
-                  emit('room:join', {
-                    micOn: false,
-                    camOn: false,
-                    requireWaitingRoom: true,
-                  })
-                }
-                className="inline-flex h-10 items-center justify-center rounded-full bg-signal-green px-5 text-xs font-semibold text-night-forest transition-transform hover:brightness-95 active:scale-[0.98]"
-              >
-                Ask permission to enter
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => navigate('discover')}
-              className="inline-flex h-10 items-center justify-center rounded-full border border-border px-5 text-xs font-medium text-foreground hover:bg-background"
-            >
-              Back to Discover
-            </button>
-          </div>
-        </div>
-      </div>
+      <SessionDoor session={session} entry={entry} state={state} connected={connected} asksByItself onAsk={askToJoin} />
     );
   }
 
@@ -840,89 +766,40 @@ export function RoomPage() {
             <h1 className="truncate font-display text-xl font-bold tracking-wide">{session.title}</h1>
           </div>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs">
+        <div className="flex max-w-full flex-wrap items-center gap-2 text-xs">
           <span className="rounded-full bg-night-forest px-3 py-1 font-mono tabular-nums text-mist">
             {participants.length} in room
           </span>
           {isOrganizer && !session.isPrivateClass && (
-            <button
-              type="button"
-              onClick={() => emit('room:set_approval', { requireApproval: !approvalRequired })}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold transition-colors ${
-                approvalRequired
-                  ? 'border-amber-gold/60 bg-amber-gold/15 text-amber-gold'
-                  : 'border-border text-muted hover:text-foreground'
-              }`}
-              title="Choose whether viewers must seek your permission before entering"
-            >
-              <Lock className="h-3 w-3" />
-              <span>{approvalRequired ? 'Permission required' : 'Open entry'}</span>
-            </button>
-          )}
-          {isStaff && waitingRoom.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setSidePanel('people')}
-              className="rounded-full bg-sun-yellow px-3 py-1 font-semibold text-night-forest"
-            >
-              {waitingRoom.length} asking to join
-            </button>
+            <EntryChoice requireApproval={state?.requireApproval ?? session.requireApproval ?? true} emit={emit} />
           )}
         </div>
       </div>
 
-      {/* Prominent Organizer Approval Bar whenever viewers seek permission */}
-      {isOrganizer && waitingRoom.length > 0 && (
-        <div
-          role="region"
-          aria-label="Viewer permission requests"
-          className="rounded-xl border border-sun-yellow/60 bg-surface px-4 py-3 shadow-sm"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-display text-sm font-bold uppercase tracking-wide text-sun-yellow">
-              Viewers seeking permission ({waitingRoom.length})
-            </p>
-            <span className="text-xs text-muted">
-              Only you as the organizer decide who enters this session.
-            </span>
-          </div>
-          <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {waitingRoom.map((g) => (
-              <div
-                key={g.clientId}
-                className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs"
-              >
-                <span className="truncate font-medium">{g.fullName}</span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => emit('room:admit_guest', { clientId: g.clientId })}
-                    className="rounded-full bg-signal-green px-3 py-1 text-[11px] font-semibold text-night-forest"
-                  >
-                    Accept
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => emit('room:deny_guest', { clientId: g.clientId })}
-                    className="rounded-full border border-live-red/50 px-2.5 py-1 text-[11px] font-semibold text-live-red hover:bg-live-red/10"
-                  >
-                    Do not accept
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {isOrganizer && <JoinRequests requests={waitingRoom} emit={emit} />}
+      {session.classroom && <LessonBar session={session} state={state} isStaff={isStaff} onChange={refreshDetails} />}
+      {session.stream && isOrganizer && <StillSender sessionId={session.id} stream={activeVideoStream} />}
 
       {/* Main Stage + Side Panel */}
-      <div className="grid gap-4 lg:grid-cols-12">
+      {/* grid-cols-1: without it the widest thing inside decides the width, and the room is wider than a phone. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Reflowing Video Grid */}
         <div
           className={`${
             sidePanel === 'none' ? 'lg:col-span-12' : 'lg:col-span-8'
-          } flex flex-col gap-3`}
+          } flex min-w-0 flex-col gap-3`}
         >
+          {/* Any click on the page starts the sound (see useRoomVideo), so the button needs no handler. */}
+          {video.soundBlocked && (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center justify-center gap-2 self-center rounded-full bg-sun-yellow px-6 text-sm font-semibold text-night-forest"
+            >
+              <Volume2 className="h-5 w-5" />
+              <span>Tap to turn the sound on</span>
+            </button>
+          )}
+
           <div
             {...doubleTapHandlers}
             className="relative select-none"
@@ -1045,7 +922,7 @@ export function RoomPage() {
             </div>
           )}
 
-          {video.status !== 'idle' && video.status !== 'connected' && (
+          {video.status !== 'idle' && (video.status !== 'connected' || video.message) && (
             <p
               role="status"
               className="rounded-xl border border-border bg-surface px-4 py-2 text-xs text-muted"
@@ -1230,44 +1107,29 @@ export function RoomPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSidePanel(sidePanel === 'chat' ? 'none' : 'chat')}
-                className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold ${
-                  sidePanel === 'chat'
-                    ? 'bg-indaba-deep-green text-white'
-                    : 'border border-border'
-                }`}
-              >
-                <MessageSquare className="h-4 w-4" />
-                <span>Chat</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSidePanel(sidePanel === 'workspace' ? 'none' : 'workspace')}
-                className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold ${
-                  sidePanel === 'workspace'
-                    ? 'bg-indaba-deep-green text-white'
-                    : 'border border-border'
-                }`}
-              >
-                <LayoutPanelLeft className="h-4 w-4" />
-                <span>Work</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSidePanel(sidePanel === 'people' ? 'none' : 'people')}
-                className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold ${
-                  sidePanel === 'people'
-                    ? 'bg-indaba-deep-green text-white'
-                    : 'border border-border'
-                }`}
-              >
-                <Users className="h-4 w-4" />
-                <span>People</span>
-              </button>
+              {(
+                [
+                  ...(session.classroom ? [{ key: 'class', label: 'Class', icon: BookOpen } as const] : []),
+                  { key: 'chat', label: 'Chat', icon: MessageSquare },
+                  { key: 'questions', label: 'Q&A', icon: CircleHelp },
+                  { key: 'polls', label: 'Polls', icon: BarChart3 },
+                  { key: 'workspace', label: 'Work', icon: LayoutPanelLeft },
+                  { key: 'people', label: 'People', icon: Users },
+                ] as const
+              ).map(({ key, label, icon: Icon }) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={sidePanel === key}
+                  onClick={() => setSidePanel(sidePanel === key ? 'none' : key)}
+                  className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold ${
+                    sidePanel === key ? 'bg-indaba-deep-green text-white' : 'border border-border'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{label}</span>
+                </button>
+              ))}
 
               <button
                 type="button"
@@ -1283,60 +1145,25 @@ export function RoomPage() {
 
         {/* Side Drawer: Chat / Workspace / People & Host Controls */}
         {sidePanel !== 'none' && (
-          <aside className="flex h-[540px] flex-col rounded-xl border border-border bg-surface p-4 lg:col-span-4">
+          <aside className="flex h-[540px] min-w-0 flex-col rounded-xl border border-border bg-surface p-4 lg:col-span-4">
             {sidePanel === 'chat' && (
-              <>
-                <h2 className="mb-3 font-display text-lg font-semibold uppercase">Room chat</h2>
-                <div className="flex-1 space-y-2 overflow-y-auto">
-                  {(state?.messages ?? []).map((m) => (
-                    <div
-                      key={m.id}
-                      className="rounded-xl border border-border/70 bg-background p-2.5 text-xs"
-                    >
-                      <span className="font-semibold">{m.userName}</span>
-                      <p className="mt-1 text-foreground/90">{m.text}</p>
-                    </div>
-                  ))}
-                </div>
-                {(!connected || sendingChat || queuedCount > 0) && (
-                  <div className="mt-3">
-                    <HopDots
-                      label={
-                        !connected
-                          ? queuedCount > 0
-                            ? `You are offline. ${queuedCount} message${queuedCount > 1 ? 's' : ''} will send when you are back.`
-                            : 'Connecting to chat. Messages will send when you are back.'
-                          : 'Sending to chat'
-                      }
-                    />
-                  </div>
-                )}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!chatInput.trim()) return;
-                    emit('chat:send', { text: chatInput.trim() });
-                    setChatInput('');
-                  }}
-                  className="mt-3 flex gap-2"
-                >
-                  <input
-                    type="text"
-                    disabled={Boolean(state?.chatLocked && !isStaff)}
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    placeholder={state?.chatLocked && !isStaff ? 'Chat locked' : 'Message room...'}
-                    className="h-10 flex-1 rounded-full border border-border bg-background px-3.5 text-xs"
-                  />
-                  <button
-                    type="submit"
-                    aria-label="Send message"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-signal-green text-night-forest"
-                  >
-                    <Send className="h-4 w-4" />
-                  </button>
-                </form>
-              </>
+              <ChatPanel
+                variant="room"
+                state={state}
+                connected={connected}
+                queuedCount={queuedCount}
+                sendingChat={sendingChat}
+                emit={emit}
+                isStaff={isStaff}
+              />
+            )}
+
+            {sidePanel === 'questions' && <QuestionsPanel state={state} emit={emit} isStaff={isStaff} />}
+
+            {sidePanel === 'polls' && <PollsPanel state={state} emit={emit} isStaff={isStaff} />}
+
+            {sidePanel === 'class' && session?.classroom && (
+              <ClassroomPanel session={session} state={state} emit={emit} isStaff={isStaff} />
             )}
 
             {sidePanel === 'workspace' && state && (
@@ -1380,40 +1207,6 @@ export function RoomPage() {
                         <PhoneOff className="h-3 w-3" />
                         <span>End for all</span>
                       </button>
-                    </div>
-                  </div>
-                )}
-
-                {isStaff && waitingRoom.length > 0 && (
-                  <div>
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-sun-yellow">
-                      Waiting room ({waitingRoom.length})
-                    </h3>
-                    <div className="mt-2 space-y-2">
-                      {waitingRoom.map((g) => (
-                        <div
-                          key={g.clientId}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background p-2.5 text-xs"
-                        >
-                          <span className="truncate font-medium">{g.fullName}</span>
-                          <div className="flex shrink-0 gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => emit('room:admit_guest', { clientId: g.clientId })}
-                              className="rounded-full bg-signal-green px-2.5 py-1 text-[11px] font-semibold text-night-forest"
-                            >
-                              Accept
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => emit('room:deny_guest', { clientId: g.clientId })}
-                              className="rounded-full border border-live-red/50 px-2.5 py-1 text-[11px] font-semibold text-live-red hover:bg-live-red/10"
-                            >
-                              Do not accept
-                            </button>
-                          </div>
-                        </div>
-                      ))}
                     </div>
                   </div>
                 )}

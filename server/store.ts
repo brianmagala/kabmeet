@@ -1,13 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ChatAudience } from '../src/shared/chat';
 import type { AppNotification, NotificationPrefs } from '../src/shared/notifications';
 import type { SessionEngagementStats, UserEngagement } from './engagement';
 import type { EventsData } from './events';
+import type { ClassroomsData } from './classrooms';
+import type { StoredChatMessage } from './chat';
+import type { ClubsData } from './clubs';
+import type { StreamsData } from './kabstream';
+import type { PaymentsData } from './payments';
+import type { RewardsData } from './rewards';
+import type { StoredShelfItem } from './shelf';
 import type {
   AttendanceRecord,
   AuthUser,
   CaptionLine,
-  ChatMessage,
   Community,
   CommunityPost,
   KabSession,
@@ -38,6 +45,20 @@ export interface SessionModerationState {
   pinnedMessageId: string | null;
   peakViewers: number;
   endedForAll: boolean;
+  /** Who may send links, and who may send stickers and moving pictures. Missing in older stores (server/chat.ts). */
+  links?: ChatAudience;
+  pictures?: ChatAudience;
+  /** People who may not write: user id -> until when (ms), or the whole session. */
+  quiet?: Record<string, number | 'session'>;
+  /** How many old messages were dropped to keep the list short. They still count as written. */
+  droppedMessages?: number;
+}
+
+/** Who the organizer of a session let in or kept out, as user ids. Each person is in one list at most. */
+export interface EntryLists {
+  accepted: string[];
+  declined: string[];
+  removed: string[];
 }
 
 export interface StoredPushSubscription {
@@ -55,8 +76,10 @@ export interface KabmeetStoreData {
   posts: CommunityPost[];
   sessions: KabSession[];
   reminders: Record<string, string[]>; // sessionId -> userIds
+  /** The organizers' decisions per session id (server/access.ts). Missing in older stores. */
+  entry?: Record<string, EntryLists>;
   moderation: Record<string, SessionModerationState>;
-  messages: Record<string, ChatMessage[]>;
+  messages: Record<string, StoredChatMessage[]>;
   questions: Record<string, QaQuestion[]>;
   polls: Record<string, LivePoll[]>;
   workspaces: Record<string, SessionWorkspace>;
@@ -77,9 +100,17 @@ export interface KabmeetStoreData {
   notifiedKeys?: Record<string, number>;
   /** Events, hackathon teams, scores and certificates (server/events.ts). Missing in older stores. */
   eventsData?: EventsData;
+  /** One key per part of the server. Missing in older stores. */
+  streams?: StreamsData;
+  classrooms?: ClassroomsData;
+  clubs?: ClubsData;
+  rewards?: RewardsData;
+  payments?: PaymentsData;
+  /** Books, notes and links per place: 'class:<id>', 'club:<slug>' (server/shelf.ts). Missing in older stores. */
+  shelves?: Record<string, StoredShelfItem[]>;
 }
 
-const DATA_DIR = process.env.KABMEET_DATA_DIR
+export const DATA_DIR = process.env.KABMEET_DATA_DIR
   ? path.resolve(process.env.KABMEET_DATA_DIR)
   : path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'kabmeet-store.json');
@@ -225,6 +256,7 @@ function createInitialStore(): KabmeetStoreData {
         createdAt: iso(-3600_000 * 42),
       },
     ],
+    // Sample people cannot sign in, so nobody could accept a request: their public sessions are open to anyone.
     sessions: [
       {
         id: 'sess-ml-python',
@@ -244,6 +276,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 1,
         peakViewers: 42,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -265,6 +298,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 1,
         peakViewers: 27,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -286,6 +320,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 0,
         peakViewers: 0,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -307,6 +342,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 0,
         peakViewers: 0,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -328,6 +364,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 0,
         peakViewers: 0,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -349,6 +386,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 0,
         peakViewers: 0,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -370,6 +408,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 0,
         peakViewers: 68,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
         replayDurationSec: 2740,
@@ -613,6 +652,7 @@ def softmax(logits):
 
 class StoreManager {
   private data: KabmeetStoreData;
+  private waiting: ReturnType<typeof setTimeout> | null = null;
 
   constructor() {
     this.data = this.load();
@@ -659,13 +699,28 @@ class StoreManager {
             dirty = true;
           }
         }
+        // Data saved before the sample sessions were open to anyone. A choice someone made since then is kept.
+        const openSamples = new Set(
+          createInitialStore()
+            .sessions.filter((s) => s.requireApproval === false)
+            .map((s) => s.id),
+        );
+        for (const s of parsed.sessions) {
+          if (openSamples.has(s.id) && s.requireApproval === undefined) {
+            s.requireApproval = false;
+            dirty = true;
+          }
+        }
         if (dirty) {
           this.save(parsed);
         }
         return parsed;
       }
     } catch {
-      // Fallback to fresh store if corrupted
+      // Start with fresh data, but keep the file that could not be read: it holds everyone's accounts and classes.
+      const kept = `${STORE_PATH}.damaged-${Date.now()}`;
+      fs.copyFileSync(STORE_PATH, kept);
+      console.error(`[store] The data file could not be read. Kabmeet starts with fresh data and keeps the old file as ${kept}`);
     }
     const fresh = createInitialStore();
     this.save(fresh);
@@ -676,10 +731,32 @@ class StoreManager {
     return this.data;
   }
 
+  /** For what happens many times a second, like chat: all of the next second goes into the file in one go. */
+  saveSoon(): void {
+    this.waiting ??= setTimeout(() => {
+      try {
+        this.save();
+      } catch (err) {
+        console.error('[store] The chat could not be saved. The next message tries again.', err);
+      }
+    }, 1000);
+  }
+
+  /** Writes what saveSoon still holds back. For when the server stops. */
+  flush(): void {
+    if (this.waiting) this.save();
+  }
+
   save(next?: KabmeetStoreData): void {
+    if (this.waiting) clearTimeout(this.waiting);
+    this.waiting = null;
     if (next) this.data = next;
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(STORE_PATH, JSON.stringify(this.data, null, 2), 'utf8');
+    // Written beside the old file and then swapped in. A stop or a full disk halfway leaves the old file as it was.
+    const written = `${STORE_PATH}.new`;
+    const mode = fs.statSync(STORE_PATH, { throwIfNoEntry: false })?.mode; // who may read it stays the same
+    fs.writeFileSync(written, JSON.stringify(this.data, null, 2), { encoding: 'utf8', mode });
+    fs.renameSync(written, STORE_PATH);
   }
 
   getModeration(sessionId: string): SessionModerationState {

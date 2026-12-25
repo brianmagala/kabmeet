@@ -23,6 +23,7 @@ import {
   SlowStageNotice,
 } from '../components/KabmeetMoments';
 import { useLoadingStage } from '../hooks/useLoadingStage';
+import { EntryChoice, JoinRequests } from '../components/SessionEntry';
 import { SessionStatsCard } from '../components/SessionStatsCard';
 import type { KabSession } from '../types/kabmeet';
 
@@ -48,18 +49,20 @@ export function HostPanelPage() {
         apiFetch<{ sessions: KabSession[] }>('/api/sessions'),
         apiFetch<{ classes: KabSession[] }>('/api/classes'),
       ]);
-      const combined = [...pubRes.sessions, ...clsRes.classes];
+      const combined = [...pubRes.sessions, ...clsRes.classes.filter((c) => c.canJoin)];
       setSessions(combined);
       if (combined.length > 0 && !selectedId) {
-        const live = combined.find((s) => s.status === 'LIVE') ?? combined[0];
-        setSelectedId(live.id);
+        // Your own sessions first, then one that is live.
+        const mine = combined.filter((s) => s.hostId === user?.id);
+        const isLive = (s: KabSession) => s.status === 'LIVE';
+        setSelectedId((mine.find(isLive) ?? mine[0] ?? combined.find(isLive) ?? combined[0]).id);
       }
     } catch {
       pushToast('Unable to load sessions for the host panel.', 'error');
     } finally {
       setLoading(false);
     }
-  }, [apiFetch, pushToast, selectedId]);
+  }, [apiFetch, pushToast, selectedId, user?.id]);
 
   useEffect(() => {
     if (isStaff) {
@@ -144,6 +147,8 @@ export function HostPanelPage() {
   };
 
   const selectedSession = sessions.find((s) => s.id === selectedId);
+  const isOrganizer = Boolean(selectedSession && (role === 'ADMIN' || selectedSession.hostId === user?.id));
+  const entry = state?.entry ?? selectedSession?.entry;
   const participants = state?.participants ?? [];
   const waitingRoom = state?.waitingRoom ?? [];
   const raisedHands = participants.filter((p) => p.handRaised);
@@ -216,6 +221,15 @@ export function HostPanelPage() {
       ) : !selectedSession ? (
         <div className="mt-6 rounded-xl border border-border bg-surface p-10 text-center">
           <p className="text-sm text-muted">No sessions available to manage yet.</p>
+        </div>
+      ) : entry && entry !== 'in' ? (
+        <div className="mt-6 rounded-xl border border-border bg-surface p-10 text-center">
+          <Lock className="mx-auto h-8 w-8 text-amber-gold" strokeWidth={2} aria-hidden="true" />
+          <h2 className="mt-3 font-display text-xl font-semibold uppercase">You are not in this session</h2>
+          <p className="mt-1 text-sm text-muted">
+            {selectedSession.hostName} accepts each person who joins. Open the session and ask to join, then you can help
+            to moderate it here.
+          </p>
         </div>
       ) : (
         <>
@@ -393,71 +407,16 @@ export function HostPanelPage() {
                 </h2>
 
                 <div className="mt-4 space-y-4">
-                  {selectedSession && (role === 'ADMIN' || selectedSession.hostId === user?.id) && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2.5 text-xs">
-                      <span>
-                        Viewer admission:{' '}
-                        <strong>
-                          {(state?.requireApproval ?? selectedSession.requireApproval ?? true)
-                            ? 'Seek permission first'
-                            : 'Open entry'}
-                        </strong>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const current =
-                            state?.requireApproval ?? selectedSession.requireApproval ?? true;
-                          emit('room:set_approval', { requireApproval: !current });
-                        }}
-                        className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-3 font-semibold hover:border-amber-gold"
-                      >
-                        <Lock className="h-3 w-3" />
-                        <span>
-                          {(state?.requireApproval ?? selectedSession.requireApproval ?? true)
-                            ? 'Turn permission OFF'
-                            : 'Turn permission ON'}
-                        </span>
-                      </button>
-                    </div>
+                  {isOrganizer && !selectedSession?.isPrivateClass && (
+                    <EntryChoice
+                      requireApproval={state?.requireApproval ?? selectedSession?.requireApproval ?? true}
+                      emit={emit}
+                    />
                   )}
-                  <div>
-                    <p className="text-xs font-semibold text-muted">
-                      Waiting room ({waitingRoom.length})
-                    </p>
-                    {waitingRoom.length === 0 ? (
-                      <p className="mt-1 text-xs text-muted">No guests waiting right now.</p>
-                    ) : (
-                      <div className="mt-2 space-y-2">
-                        {waitingRoom.map((g) => (
-                          <div
-                            key={g.clientId}
-                            className="flex items-center justify-between rounded-xl border border-border bg-background px-3 py-2 text-xs"
-                          >
-                            <span className="font-medium">{g.fullName}</span>
-                            <div className="flex gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => emit('room:admit_guest', { clientId: g.clientId })}
-                                className="inline-flex h-7 items-center gap-1 rounded-full bg-signal-green px-3 font-semibold text-night-forest"
-                              >
-                                <Check className="h-3 w-3" />
-                                <span>Accept</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => emit('room:deny_guest', { clientId: g.clientId })}
-                                className="inline-flex h-7 items-center gap-1 rounded-full border border-live-red/50 px-2.5 font-semibold text-live-red hover:bg-live-red/10"
-                              >
-                                <X className="h-3 w-3" />
-                                <span>Do not accept</span>
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                  {isOrganizer && waitingRoom.length === 0 && (
+                    <p className="text-xs text-muted">Nobody is asking to join right now.</p>
+                  )}
+                  <JoinRequests requests={waitingRoom} emit={emit} />
 
                   <div className="border-t border-border pt-4">
                     <p className="text-xs font-semibold text-muted">
