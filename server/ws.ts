@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
+import { canOpenSession, entryFor, forgetDeclined, isSessionOrganizer, recordDecision, refusalMessage } from './access';
 import { hashToken, isStaffOrHost } from './auth';
 import {
   presenceEnter,
@@ -12,15 +13,16 @@ import {
   setAwardNotifier,
   startPresenceCheckpoint,
 } from './engagement';
-import { notifyAward, notifyHandApproved, setNotificationListener } from './notifications';
+import { notifyAward, notifyHandApproved, notifyJoinRequest, setNotificationListener } from './notifications';
 import { isSameOrigin, sessionTokenFromCookies } from './session-cookie';
-import { store, type StoredUser } from './store';
+import { store, type EntryLists, type StoredUser } from './store';
 import { getVideoProvider, type PublishRights } from './video';
 import { allowBurst, isAllowedReaction } from '../src/shared/reactions';
 import { getSticker } from '../src/shared/stickers';
 import type {
   KabSession,
   RoomParticipant,
+  SessionEntry,
   SessionRealtimeState,
   UserRole,
   WaitingGuest,
@@ -31,17 +33,18 @@ interface ClientMeta {
   clientId: string;
   sessionId: string;
   user: StoredUser | null;
+  /** Where this person stands with the session. Only 'in' hears and does what happens inside it. */
+  entry: SessionEntry;
   lastChatAt: number;
   /** Times of this person's recent reactions and stickers, for the per-second limit. */
   bursts: number[];
-  /** Who engagement counts this connection under (null for anonymous or Host Panel monitors). */
-  presenceUserId: string | null;
+  /** Who engagement counts this connection under: null for a visitor, undefined while it is not counted at all. */
+  presenceUserId: string | null | undefined;
   monitor: boolean;
 }
 
 const roomParticipants = new Map<string, Map<string, RoomParticipant>>();
 const waitingRooms = new Map<string, Map<string, WaitingGuest>>();
-const declinedUsers = new Map<string, Set<string>>();
 const sessionClients = new Map<string, Set<ClientMeta>>();
 
 function getSessionUsers(sessionId: string): Set<ClientMeta> {
@@ -53,22 +56,30 @@ function getSessionUsers(sessionId: string): Set<ClientMeta> {
   return set;
 }
 
-/** How many connections are open in a session right now. */
+function findSession(sessionId: string): KabSession | undefined {
+  return store.state.sessions.find((s) => s.id === sessionId);
+}
+
+/** Someone who really sees the session: not the Host Panel, and not a person at the door. */
+function isWatching(client: ClientMeta): boolean {
+  return !client.monitor && client.entry === 'in';
+}
+
+/** How many people are watching a session right now. */
 export function getLiveViewerCount(sessionId: string): number {
   let n = 0;
-  for (const c of sessionClients.get(sessionId) ?? []) if (!c.monitor) n++;
+  for (const c of sessionClients.get(sessionId) ?? []) if (isWatching(c)) n++;
   return n;
 }
 
-/** After sign-in or sign-out on an open connection, move engagement's count to the new person. */
-function switchPresenceUser(meta: ClientMeta): void {
-  if (meta.monitor) return;
-  const next = meta.user?.id ?? null;
-  if (meta.presenceUserId === next) return;
-  const viewers = getLiveViewerCount(meta.sessionId);
-  presenceLeave(meta.sessionId, meta.presenceUserId, viewers);
-  presenceEnter(meta.sessionId, next, viewers);
-  meta.presenceUserId = next;
+/** Keep engagement's count on the person who is really watching, also after a sign-in or an organizer's decision. */
+function syncPresence(client: ClientMeta, gone = false): void {
+  const next = !gone && isWatching(client) ? (client.user?.id ?? null) : undefined;
+  if (next === client.presenceUserId) return;
+  const viewers = getLiveViewerCount(client.sessionId);
+  if (client.presenceUserId !== undefined) presenceLeave(client.sessionId, client.presenceUserId, viewers);
+  if (next !== undefined) presenceEnter(client.sessionId, next, viewers);
+  client.presenceUserId = next;
 }
 
 function getRoomParticipants(sessionId: string): Map<string, RoomParticipant> {
@@ -87,33 +98,6 @@ function getWaitingMap(sessionId: string): Map<string, WaitingGuest> {
     waitingRooms.set(sessionId, map);
   }
   return map;
-}
-
-function getDeclinedSet(sessionId: string): Set<string> {
-  let set = declinedUsers.get(sessionId);
-  if (!set) {
-    set = new Set();
-    declinedUsers.set(sessionId, set);
-  }
-  return set;
-}
-
-/** Only the organizer who created the session (or an Admin) has host admission rights. */
-export function isSessionOrganizer(user: StoredUser, session: KabSession | undefined): boolean {
-  return user.role === 'ADMIN' || Boolean(session && user.id === session.hostId);
-}
-
-/**
- * Only the session organizer, Admin, enrolled private-class members, or sessions with approval
- * disabled skip the waiting room.
- * Shared by the websocket (room:join) and the video token route, so both agree.
- */
-export function isAutoAdmitted(user: StoredUser, session: KabSession | undefined): boolean {
-  return (
-    isSessionOrganizer(user, session) ||
-    Boolean(session?.isPrivateClass) ||
-    session?.requireApproval === false
-  );
 }
 
 export type RoomSeat =
@@ -146,81 +130,113 @@ function syncVideoRights(sessionId: string, userId: string): void {
   void getVideoProvider().updateRights(sessionId, userId, publishRightsFor(sessionId, userId));
 }
 
-export function canUserAccessSession(sessionId: string, user: StoredUser | null): boolean {
-  const session = store.state.sessions.find((s) => s.id === sessionId);
-  if (!session) return false;
-  if (!session.isPrivateClass) return true;
-  if (!user) return false;
-  if (user.role === 'ADMIN' || user.id === session.hostId) return true;
-  const emailMatch = session.allowedStudents.some(
-    (entry) => entry.toLowerCase() === user.email.toLowerCase(),
-  );
-  const idMatch =
-    Boolean(user.universityId) &&
-    session.allowedStudents.some(
-      (entry) => entry.toLowerCase() === user.universityId!.toLowerCase(),
-    );
-  return emailMatch || idMatch;
+function send(client: ClientMeta, event: string, payload: unknown): void {
+  if (client.ws.readyState === WebSocket.OPEN) client.ws.send(JSON.stringify({ event, payload }));
 }
 
-export function buildRealtimeSnapshot(sessionId: string): SessionRealtimeState {
-  const mod = store.getModeration(sessionId);
-  const liveCount = Math.max(getLiveViewerCount(sessionId), 1);
-  if (liveCount > mod.peakViewers) {
-    mod.peakViewers = liveCount;
-    const sess = store.state.sessions.find((s) => s.id === sessionId);
-    if (sess) {
-      sess.viewerCount = liveCount;
-      sess.peakViewers = Math.max(sess.peakViewers, mod.peakViewers);
-    }
-    store.save();
-  }
+function isOrganizerClient(client: ClientMeta): boolean {
+  return client.user !== null && isSessionOrganizer(client.user, findSession(client.sessionId));
+}
 
-  const sess = store.state.sessions.find((s) => s.id === sessionId);
+/** Is someone who can accept requests connected, in the session or on the Host Panel? */
+function organizerHere(sessionId: string): boolean {
+  return [...(sessionClients.get(sessionId) ?? [])].some(isOrganizerClient);
+}
+
+/** Everyone who asked to come in and has no answer yet. Someone with two tabs open is one request. */
+function waitingList(sessionId: string): WaitingGuest[] {
+  const people = new Map<string, WaitingGuest>();
+  for (const guest of getWaitingMap(sessionId).values()) {
+    if (!people.has(guest.userId)) people.set(guest.userId, guest);
+  }
+  return [...people.values()];
+}
+
+/** Everything a page needs to draw the session. Someone at the door gets the door, not what is behind it. */
+function snapshotFor(client: ClientMeta): SessionRealtimeState {
+  const { sessionId } = client;
+  const { messages, questions, polls, captions } = store.state;
+  const mod = store.getModeration(sessionId);
+  const inside = client.entry === 'in';
+  const waiting = waitingList(sessionId);
   return {
     sessionId,
+    entry: client.entry,
+    organizerHere: organizerHere(sessionId),
+    waitingCount: waiting.length,
     viewerCount: getLiveViewerCount(sessionId),
     peakViewers: mod.peakViewers,
     chatLocked: mod.chatLocked,
     slowModeSeconds: mod.slowModeSeconds,
-    blockedWords: mod.blockedWords,
+    blockedWords: inside ? mod.blockedWords : [],
     endedForAll: mod.endedForAll,
-    requireApproval: sess ? sess.requireApproval !== false : true,
-    pinnedMessageId: mod.pinnedMessageId,
-    messages: store.state.messages[sessionId] ?? [],
-    questions: store.state.questions[sessionId] ?? [],
-    polls: store.state.polls[sessionId] ?? [],
-    workspace: store.getWorkspace(sessionId),
-    captions: store.state.captions[sessionId] ?? [],
-    participants: Array.from(getRoomParticipants(sessionId).values()),
-    waitingRoom: Array.from(getWaitingMap(sessionId).values()),
+    requireApproval: findSession(sessionId)?.requireApproval !== false,
+    pinnedMessageId: inside ? mod.pinnedMessageId : null,
+    messages: (inside && messages[sessionId]) || [],
+    questions: (inside && questions[sessionId]) || [],
+    polls: (inside && polls[sessionId]) || [],
+    workspace: inside ? store.getWorkspace(sessionId) : { notes: '', codeLanguage: 'python', code: '', tasks: [] },
+    captions: (inside && captions[sessionId]) || [],
+    participants: inside ? Array.from(getRoomParticipants(sessionId).values()) : [],
+    waitingRoom: isOrganizerClient(client) ? waiting : inside ? [] : ownRequest(client, waiting),
   };
 }
 
+function ownRequest(client: ClientMeta, waiting: WaitingGuest[]): WaitingGuest[] {
+  return waiting.filter((g) => g.userId === client.user?.id);
+}
+
+/** Also sent again on an open connection when someone is let in or sent out: the page then changes without a reload. */
+function sendSnapshot(client: ClientMeta): void {
+  send(client, 'session:init', { clientId: client.clientId, snapshot: snapshotFor(client) });
+}
+
+/** What someone at the door hears as well. Nothing here tells who is inside or what they write. */
+const DOOR_EVENTS = new Set(['presence:update', 'session:status', 'room:approval_updated', 'room:ended']);
+
 export function broadcastToSession(sessionId: string, event: string, payload: unknown): void {
-  const clients = sessionClients.get(sessionId);
-  if (!clients) return;
   const packet = JSON.stringify({ event, payload });
-  for (const client of clients) {
-    if (client.ws.readyState === WebSocket.OPEN) {
-      client.ws.send(packet);
-    }
+  for (const client of sessionClients.get(sessionId) ?? []) {
+    if (client.ws.readyState !== WebSocket.OPEN) continue;
+    if (client.entry === 'in' || DOOR_EVENTS.has(event)) client.ws.send(packet);
   }
+}
+
+/** Save how many people are watching, and the most there have been, and tell every page. */
+function shareViewerCount(sessionId: string): void {
+  const session = findSession(sessionId);
+  const mod = store.getModeration(sessionId);
+  const viewerCount = getLiveViewerCount(sessionId);
+  if (session) session.viewerCount = viewerCount;
+  if (viewerCount > mod.peakViewers) {
+    mod.peakViewers = viewerCount;
+    if (session) session.peakViewers = Math.max(session.peakViewers, viewerCount);
+  }
+  store.save();
+  broadcastToSession(sessionId, 'presence:update', { viewerCount, peakViewers: mod.peakViewers });
 }
 
 /**
  * Who is in the room and who is waiting, after someone joins or leaves or the host decides something.
+ * Only the organizer sees who is waiting. Someone at the door sees their own request and nobody inside.
  * A slide is an image of up to 550 KB, so it is not sent again here: a person who is sharing one has no
  * `sharedSlideUrl`, and browsers keep the slide they got from session:init or room:peer. Null means not sharing.
  */
 function broadcastRoomState(sessionId: string): void {
-  broadcastToSession(sessionId, 'room:state', {
-    participants: Array.from(getRoomParticipants(sessionId).values(), (p) => ({
-      ...p,
-      sharedSlideUrl: p.sharedSlideUrl ? undefined : null,
-    })),
-    waitingRoom: Array.from(getWaitingMap(sessionId).values()),
-  });
+  const waiting = waitingList(sessionId);
+  const door = { organizerHere: organizerHere(sessionId), waitingCount: waiting.length, participants: [] };
+  const participants = Array.from(getRoomParticipants(sessionId).values(), (p) => ({
+    ...p,
+    sharedSlideUrl: p.sharedSlideUrl ? undefined : null,
+  }));
+  const packet = (waitingRoom: WaitingGuest[]) =>
+    JSON.stringify({ event: 'room:state', payload: { ...door, participants, waitingRoom } });
+  const forOrganizer = packet(waiting);
+  const forInside = packet([]);
+  for (const client of sessionClients.get(sessionId) ?? []) {
+    if (client.entry !== 'in') send(client, 'room:state', { ...door, waitingRoom: ownRequest(client, waiting) });
+    else if (client.ws.readyState === WebSocket.OPEN) client.ws.send(isOrganizerClient(client) ? forOrganizer : forInside);
+  }
 }
 
 /**
@@ -230,6 +246,109 @@ function broadcastRoomState(sessionId: string): void {
 function broadcastRoomPeer(sessionId: string, clientId: string, change: Partial<RoomParticipant>): void {
   broadcastToSession(sessionId, 'room:peer', { clientId, change });
 }
+
+/** Put someone who is in on the list of people in the room. False when they already had a seat, which stays as it is. */
+function takeSeat(client: ClientMeta, media: { micOn?: unknown; camOn?: unknown } = {}): boolean {
+  const { sessionId, clientId, user } = client;
+  getWaitingMap(sessionId).delete(clientId);
+  const participants = getRoomParticipants(sessionId);
+  if (!user || participants.has(clientId)) return false;
+  const isSpeaker = isSessionOrganizer(user, findSession(sessionId));
+  participants.set(clientId, {
+    clientId,
+    userId: user.id,
+    fullName: user.nickname?.trim() || user.fullName,
+    role: user.role,
+    micOn: Boolean(media.micOn) && isSpeaker,
+    camOn: Boolean(media.camOn) && isSpeaker,
+    screenSharing: false,
+    isSpeaker,
+    handRaised: false,
+    mutedByHost: false,
+    speaking: false,
+  });
+  // A returning person may still be connected to the media server with old rights.
+  syncVideoRights(sessionId, user.id);
+  return true;
+}
+
+/** Take someone off the list, and out of the video room when this was their last seat. */
+function leaveSeat({ sessionId, clientId }: ClientMeta): void {
+  const participants = getRoomParticipants(sessionId);
+  const seat = participants.get(clientId);
+  if (!seat) return;
+  participants.delete(clientId);
+  if (![...participants.values()].some((p) => p.userId === seat.userId)) {
+    void getVideoProvider().removeParticipant(sessionId, seat.userId);
+  }
+}
+
+/** Close the connection, with words the page can show. The browser does not try again after code 1008. */
+function refuse(ws: WebSocket, message: string): void {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ event: 'session:refused', payload: { message } }));
+  ws.close(1008, 'Unauthorized');
+}
+
+/** Work out again where someone stands, and let their page follow. The caller tells the others. */
+function updateEntry(client: ClientMeta): void {
+  const session = findSession(client.sessionId);
+  if (!session) return;
+  const next = entryFor(session, client.user);
+  if (next === client.entry) return;
+  client.entry = next;
+  if (next !== 'in') leaveSeat(client);
+  else if (getWaitingMap(client.sessionId).has(client.clientId)) takeSeat(client);
+  syncPresence(client);
+  if (canOpenSession(session, client.user)) sendSnapshot(client);
+  else refuse(client.ws, refusalMessage(session, client.user)); // taken off the class list, or signed out
+}
+
+/** Look again at everyone who is connected, after a change that can let people in or send them out. */
+export function refreshEntry(sessionId: string): void {
+  for (const client of [...getSessionUsers(sessionId)]) updateEntry(client);
+  shareViewerCount(sessionId);
+  broadcastRoomState(sessionId);
+}
+
+/** The organizer decides about a person, so it counts for every tab they have open. */
+function decide(sessionId: string, userId: string, decision: keyof EntryLists, declinedMessage?: string): void {
+  recordDecision(sessionId, userId, decision);
+  store.save(); // before anyone is told, so a restart cannot undo it
+  const theirs = [...getSessionUsers(sessionId)].filter((c) => c.user?.id === userId);
+  for (const client of theirs) {
+    if (decision !== 'accepted') getWaitingMap(sessionId).delete(client.clientId);
+    // Before their new state: a page that asks again by itself after a lost connection must know this was a "no".
+    if (declinedMessage) send(client, 'room:declined', { message: declinedMessage });
+    updateEntry(client);
+  }
+  shareViewerCount(sessionId);
+  broadcastRoomState(sessionId);
+}
+
+/**
+ * Anyone may come in, or only people the organizer accepts. Switching to "accept" sends out nobody who is signed in
+ * and watching. A class has its list, so this does nothing there.
+ */
+export function setApprovalRequired(session: KabSession, required: boolean): void {
+  if (session.isPrivateClass) return;
+  if (required) {
+    for (const client of getSessionUsers(session.id)) {
+      if (client.user && isWatching(client)) recordDecision(session.id, client.user.id, 'accepted');
+    }
+  } else {
+    forgetDeclined(session.id);
+  }
+  session.requireApproval = required;
+  store.save();
+  broadcastToSession(session.id, 'room:approval_updated', { requireApproval: required });
+  refreshEntry(session.id);
+}
+
+const DECLINED = 'The organizer did not accept your request.';
+const REMOVED = 'The organizer removed you from this session.';
+
+/** Pages send these without a click, so one can still arrive just after someone was sent out. That needs no error. */
+const AUTOMATIC_EVENTS = new Set(['room:media_state', 'rtc:signal', 'captions:append']);
 
 /** How long a socket for a private session may wait for its sign-in message. */
 const AUTH_WAIT_MS = 5000;
@@ -288,24 +407,20 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
     const cookieUser = originOk ? resolveUserFromToken(sessionTokenFromCookies(req.headers)) : null;
     const monitor = reqUrl.searchParams.get('monitor') === '1';
 
-    const sessionExists = store.state.sessions.some((s) => s.id === sessionId);
-    if (!sessionId || !sessionExists) {
-      sendError(ws, 'You do not have permission to enter this session.');
-      ws.close(1008, 'Unauthorized');
+    const found = findSession(sessionId);
+    if (!found) {
+      refuse(ws, 'This session was not found.');
       return;
     }
+    const sess: KabSession = found;
 
-    if (!canUserAccessSession(sessionId, cookieUser)) {
+    if (!canOpenSession(sess, cookieUser)) {
       if (cookieUser) {
-        sendError(ws, 'You do not have permission to enter this session.');
-        ws.close(1008, 'Unauthorized');
+        refuse(ws, refusalMessage(sess, cookieUser));
         return;
       }
       // A private class needs to know who this is first. Wait a few seconds for the auth message.
-      const giveUp = setTimeout(() => {
-        sendError(ws, 'Please sign in to enter this session.');
-        ws.close(1008, 'Unauthorized');
-      }, AUTH_WAIT_MS);
+      const giveUp = setTimeout(() => refuse(ws, refusalMessage(sess, null)), AUTH_WAIT_MS);
       ws.once('message', (raw) => {
         clearTimeout(giveUp);
         let who: StoredUser | null = null;
@@ -317,12 +432,8 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         } catch {
           /* falls through to refusal */
         }
-        if (!who || !canUserAccessSession(sessionId, who)) {
-          sendError(ws, 'You do not have permission to enter this session.');
-          ws.close(1008, 'Unauthorized');
-          return;
-        }
-        admit(who, true);
+        if (canOpenSession(sess, who)) admit(who, true);
+        else refuse(ws, refusalMessage(sess, who));
       });
       ws.on('close', () => clearTimeout(giveUp));
       return;
@@ -337,57 +448,22 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       clientId,
       sessionId,
       user,
+      entry: entryFor(sess, user),
       lastChatAt: 0,
       bursts: [],
-      presenceUserId: monitor ? null : (user?.id ?? null),
+      presenceUserId: undefined,
       monitor,
     };
 
     const clients = getSessionUsers(sessionId);
     clients.add(meta);
-    if (!meta.monitor) presenceEnter(sessionId, meta.presenceUserId, getLiveViewerCount(sessionId));
-
-    // Update session live viewer count
-    const sess = store.state.sessions.find((s) => s.id === sessionId);
-    const mod = store.getModeration(sessionId);
-    if (sess) {
-      const liveNow = getLiveViewerCount(sessionId);
-      sess.viewerCount = liveNow;
-      if (liveNow > mod.peakViewers) {
-        mod.peakViewers = liveNow;
-        sess.peakViewers = Math.max(sess.peakViewers, mod.peakViewers);
-      }
-      store.save();
-    }
+    syncPresence(meta);
 
     // Send initial authoritative state to connecting client
-    ws.send(
-      JSON.stringify({
-        event: 'session:init',
-        payload: {
-          clientId,
-          snapshot: buildRealtimeSnapshot(sessionId),
-        },
-      }),
-    );
-
-    if (user && !isAutoAdmitted(user, sess) && getDeclinedSet(sessionId).has(user.id)) {
-      ws.send(
-        JSON.stringify({
-          event: 'room:declined',
-          payload: {
-            message: 'The organizer declined your request to enter this session.',
-          },
-        }),
-      );
-    }
-
-    if (announceAuth) ws.send(JSON.stringify({ event: 'auth:ok', payload: { userId: user?.id ?? null } }));
-
-    broadcastToSession(sessionId, 'presence:update', {
-      viewerCount: getLiveViewerCount(sessionId),
-      peakViewers: mod.peakViewers,
-    });
+    sendSnapshot(meta);
+    if (announceAuth) send(meta, 'auth:ok', { userId: user?.id ?? null });
+    shareViewerCount(sessionId);
+    if (isOrganizerClient(meta)) broadcastRoomState(sessionId); // people at the door see that someone can let them in
 
     ws.on('message', (raw) => {
       let parsed: { event?: string; payload?: Record<string, unknown> };
@@ -403,15 +479,30 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
       const role: UserRole = actor?.role ?? 'VISITOR';
 
       if (event === 'auth' || event === 'auth:refresh') {
-        meta.user = resolveUserFromToken(typeof payload.token === 'string' ? payload.token : null);
-        switchPresenceUser(meta);
-        ws.send(JSON.stringify({ event: 'auth:ok', payload: { userId: meta.user?.id ?? null } }));
+        const next = resolveUserFromToken(typeof payload.token === 'string' ? payload.token : null);
+        if (next?.id !== meta.user?.id) {
+          // The seat and the request belong to the person who was here before.
+          leaveSeat(meta);
+          getWaitingMap(sessionId).delete(meta.clientId);
+        }
+        meta.user = next;
+        updateEntry(meta);
+        syncPresence(meta);
+        send(meta, 'auth:ok', { userId: next?.id ?? null });
+        shareViewerCount(sessionId);
+        broadcastRoomState(sessionId);
         return;
       }
 
       // Require authenticated Member+ for any mutation
       if (!actor || role === 'VISITOR') {
         sendError(ws, 'Please sign in as a member to participate.');
+        return;
+      }
+
+      // Someone at the door can ask to come in, and nothing else.
+      if (meta.entry !== 'in' && event !== 'room:join') {
+        if (!AUTOMATIC_EVENTS.has(event ?? '')) sendError(ws, 'You can do this once the organizer lets you in.');
         return;
       }
 
@@ -669,106 +760,48 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
 
       // Room participation, waiting room & raise-hand speaker flow
       if (event === 'room:join') {
-        const participants = getRoomParticipants(sessionId);
-        const waiting = getWaitingMap(sessionId);
-        const declined = getDeclinedSet(sessionId);
-        const autoAdmit = isAutoAdmitted(actor, sess);
-
-        const displayName = actor.nickname?.trim() || actor.fullName;
-        if (!autoAdmit && payload.requireWaitingRoom !== false && !participants.has(meta.clientId)) {
-          if (declined.has(actor.id) && payload.forceRequest !== true) {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(
-                JSON.stringify({
-                  event: 'room:declined',
-                  payload: { message: 'The organizer declined your request to enter this session.' },
-                }),
-              );
-            }
-            return;
-          }
-          if (payload.forceRequest === true) {
-            declined.delete(actor.id);
-          }
-          waiting.set(meta.clientId, {
-            clientId: meta.clientId,
-            userId: actor.id,
-            fullName: displayName,
-            requestedAt: new Date().toISOString(),
-          });
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ event: 'room:admitted', payload: { waiting: true } }));
-          }
-          broadcastRoomState(sessionId);
+        if (meta.entry === 'in') {
+          if (takeSeat(meta, payload)) broadcastRoomState(sessionId);
           return;
         }
-
-        const isSpeaker = isSessionOrganizer(actor, sess);
-        participants.set(meta.clientId, {
+        // An earlier "no" stands until the person asks again themselves. A reload does not ask.
+        const before = meta.entry === 'declined' || meta.entry === 'removed' ? meta.entry : undefined;
+        if (before && payload.forceRequest !== true) {
+          send(meta, 'room:declined', { message: before === 'removed' ? REMOVED : DECLINED });
+          return;
+        }
+        const waiting = getWaitingMap(sessionId);
+        if (waiting.has(meta.clientId)) return;
+        const isNew = !waitingList(sessionId).some((g) => g.userId === actor.id);
+        waiting.set(meta.clientId, {
           clientId: meta.clientId,
           userId: actor.id,
-          fullName: displayName,
-          role: actor.role,
-          micOn: Boolean(payload.micOn) && isSpeaker,
-          camOn: Boolean(payload.camOn) && isSpeaker,
-          screenSharing: false,
-          isSpeaker,
-          handRaised: false,
-          mutedByHost: false,
-          speaking: false,
+          // The full name, not the nickname: the organizer has to know who this is.
+          fullName: actor.fullName,
+          requestedAt: new Date().toISOString(),
+          before,
         });
-        // A returning person may still be connected to the media server with old rights.
-        syncVideoRights(sessionId, actor.id);
+        if (isNew && !organizerHere(sessionId)) notifyJoinRequest(sess, actor.fullName);
         broadcastRoomState(sessionId);
         return;
       }
 
-      if (event === 'room:admit_guest' || event === 'room:deny_guest') {
+      if (event === 'room:admit_guest' || event === 'room:admit_all' || event === 'room:deny_guest') {
         if (!isSessionOrganizer(actor, sess)) {
           sendError(ws, 'Only the session organizer can accept or decline viewers.');
           return;
         }
-        const targetClientId = String(payload.clientId ?? '');
-        const waiting = getWaitingMap(sessionId);
-        const declined = getDeclinedSet(sessionId);
-        const guest = waiting.get(targetClientId);
-        if (guest) {
-          waiting.delete(targetClientId);
-          const participants = getRoomParticipants(sessionId);
-          const guestClient = Array.from(clients).find((c) => c.clientId === targetClientId);
-          if (event === 'room:admit_guest') {
-            declined.delete(guest.userId);
-            const guestUser = store.state.users.find((u) => u.id === guest.userId);
-            participants.set(guest.clientId, {
-              clientId: guest.clientId,
-              userId: guest.userId,
-              fullName: guest.fullName,
-              role: guestUser?.role ?? 'MEMBER',
-              micOn: false,
-              camOn: false,
-              screenSharing: false,
-              isSpeaker: false,
-              handRaised: false,
-              mutedByHost: false,
-              speaking: false,
-            });
-            if (guestClient && guestClient.ws.readyState === WebSocket.OPEN) {
-              guestClient.ws.send(JSON.stringify({ event: 'room:admitted', payload: { waiting: false } }));
-            }
-          } else {
-            declined.add(guest.userId);
-            if (guestClient && guestClient.ws.readyState === WebSocket.OPEN) {
-              guestClient.ws.send(
-                JSON.stringify({
-                  event: 'room:declined',
-                  payload: { message: 'The organizer declined your request to enter this session.' },
-                }),
-              );
-              sendError(guestClient.ws, 'The organizer declined your request to enter this session.');
-            }
-          }
-          broadcastRoomState(sessionId);
+        if (event === 'room:admit_all') {
+          // Someone who was declined or removed before gets their own answer.
+          for (const g of waitingList(sessionId)) if (!g.before) recordDecision(sessionId, g.userId, 'accepted');
+          store.save();
+          refreshEntry(sessionId);
+          return;
         }
+        const guest = getWaitingMap(sessionId).get(String(payload.clientId ?? ''));
+        if (!guest) return;
+        if (event === 'room:admit_guest') decide(sessionId, guest.userId, 'accepted');
+        else decide(sessionId, guest.userId, guest.before === 'removed' ? 'removed' : 'declined', DECLINED);
         return;
       }
 
@@ -777,36 +810,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           sendError(ws, 'Only the session organizer can change viewer permission settings.');
           return;
         }
-        const nextRequireApproval = Boolean(payload.requireApproval);
-        if (sess) {
-          sess.requireApproval = nextRequireApproval;
-          store.save();
-        }
-        const waiting = getWaitingMap(sessionId);
-        const participants = getRoomParticipants(sessionId);
-        if (!nextRequireApproval && waiting.size > 0) {
-          for (const guest of waiting.values()) {
-            const guestUser = store.state.users.find((u) => u.id === guest.userId);
-            participants.set(guest.clientId, {
-              clientId: guest.clientId,
-              userId: guest.userId,
-              fullName: guest.fullName,
-              role: guestUser?.role ?? 'MEMBER',
-              micOn: false,
-              camOn: false,
-              screenSharing: false,
-              isSpeaker: false,
-              handRaised: false,
-              mutedByHost: false,
-              speaking: false,
-            });
-          }
-          waiting.clear();
-        }
-        broadcastToSession(sessionId, 'room:approval_updated', {
-          requireApproval: nextRequireApproval,
-        });
-        broadcastRoomState(sessionId);
+        setApprovalRequired(sess, Boolean(payload.requireApproval));
         return;
       }
 
@@ -862,7 +866,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
         if (target) {
           const promote = event === 'room:approve_speaker';
           const hadHandUp = target.handRaised;
-          if (promote && hadHandUp && !target.isSpeaker && target.userId && sess) {
+          if (promote && hadHandUp && !target.isSpeaker && target.userId) {
             notifyHandApproved(target.userId, sess);
           }
           target.isSpeaker = promote;
@@ -887,40 +891,22 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           sendError(ws, 'Only the session organizer can control room participants.');
           return;
         }
-        const targetClientId = String(payload.clientId ?? '');
-        const participants = getRoomParticipants(sessionId);
-        if (event === 'room:mute_peer') {
-          const target = participants.get(targetClientId);
-          if (target) {
-            target.micOn = false;
-            target.speaking = false;
-            target.mutedByHost = true;
-            // Take the microphone permission away so the person cannot simply unmute.
-            syncVideoRights(sessionId, target.userId);
+        const target = getRoomParticipants(sessionId).get(String(payload.clientId ?? ''));
+        if (!target) return;
+        if (event === 'room:remove_peer') {
+          const targetUser = store.state.users.find((u) => u.id === target.userId);
+          if (targetUser && isSessionOrganizer(targetUser, sess)) {
+            sendError(ws, 'The organizer and admins cannot be removed.');
+            return;
           }
-        } else {
-          const removed = participants.get(targetClientId);
-          participants.delete(targetClientId);
-          if (removed) {
-            getDeclinedSet(sessionId).add(removed.userId);
-            if (getRoomSeat(sessionId, removed.userId) === null) {
-              void getVideoProvider().removeParticipant(sessionId, removed.userId);
-            }
-          }
-          const targetConn = Array.from(clients).find((c) => c.clientId === targetClientId);
-          if (targetConn) {
-            if (targetConn.ws.readyState === WebSocket.OPEN) {
-              targetConn.ws.send(
-                JSON.stringify({
-                  event: 'room:declined',
-                  payload: { message: 'You were removed from the session by the organizer.' },
-                }),
-              );
-            }
-            sendError(targetConn.ws, 'You were removed from the room by the host.');
-            targetConn.ws.close(4001, 'Removed by host');
-          }
+          decide(sessionId, target.userId, 'removed', REMOVED);
+          return;
         }
+        target.micOn = false;
+        target.speaking = false;
+        target.mutedByHost = true;
+        // Take the microphone permission away so the person cannot simply unmute.
+        syncVideoRights(sessionId, target.userId);
         broadcastRoomState(sessionId);
         return;
       }
@@ -931,7 +917,7 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
           return;
         }
         currentMod.endedForAll = true;
-        if (sess) sess.status = 'REPLAY';
+        sess.status = 'REPLAY';
         store.save();
         void getVideoProvider().closeRoom(sessionId);
         broadcastToSession(sessionId, 'room:ended', { endedBy: actor.fullName });
@@ -1044,23 +1030,13 @@ export function attachWebSocketServer(httpServer: HttpServer): void {
     });
 
     ws.on('close', () => {
+      const wasOrganizer = isOrganizerClient(meta);
       clients.delete(meta);
-      if (!meta.monitor) presenceLeave(sessionId, meta.presenceUserId, getLiveViewerCount(sessionId));
-      meta.presenceUserId = null;
-      const participants = getRoomParticipants(sessionId);
-      const waiting = getWaitingMap(sessionId);
-      const changedRoom = participants.delete(meta.clientId) || waiting.delete(meta.clientId);
-      if (sess) {
-        sess.viewerCount = getLiveViewerCount(sessionId);
-        store.save();
-      }
-      broadcastToSession(sessionId, 'presence:update', {
-        viewerCount: getLiveViewerCount(sessionId),
-        peakViewers: mod.peakViewers,
-      });
-      if (changedRoom) {
-        broadcastRoomState(sessionId);
-      }
+      syncPresence(meta, true);
+      const hadSeat = getRoomParticipants(sessionId).delete(meta.clientId);
+      const hadRequest = getWaitingMap(sessionId).delete(meta.clientId);
+      shareViewerCount(sessionId);
+      if (hadSeat || hadRequest || wasOrganizer) broadcastRoomState(sessionId);
     });
     }
   });

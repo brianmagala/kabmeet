@@ -48,6 +48,12 @@ export interface CommunityPost {
   createdAt: string;
 }
 
+/**
+ * Where a person stands with a session. Only people who are 'in' receive what happens inside it.
+ * 'ask' and 'declined' may send a request, 'removed' may ask to come back, 'not-enrolled' is for classes.
+ */
+export type SessionEntry = 'in' | 'sign-in' | 'ask' | 'declined' | 'removed' | 'not-enrolled';
+
 export interface KabSession {
   id: string;
   title: string;
@@ -67,10 +73,14 @@ export interface KabSession {
   peakViewers: number;
   attendeeCount?: number;
   isPrivateClass: boolean;
+  /** False: anyone comes straight in. True or missing: the organizer accepts each person. Classes use their list. */
   requireApproval?: boolean;
   courseCode: string | null;
+  /** The class list. The server sends it to the organizer only. */
   allowedStudents: string[];
   canJoin?: boolean;
+  /** Where the person who asked for this session stands with it. */
+  entry?: SessionEntry;
   reminded?: boolean;
   replayDurationSec?: number;
   hasRecording?: boolean;
@@ -158,10 +168,17 @@ export interface WaitingGuest {
   userId: string;
   fullName: string;
   requestedAt: string;
+  /** What the organizer decided about this person earlier in the same session. */
+  before?: 'declined' | 'removed';
 }
 
+/** People who are not in get the first part with real values, and the rest empty. */
 export interface SessionRealtimeState {
   sessionId: string;
+  entry: SessionEntry;
+  /** The organizer (or an admin) is connected and can see requests. */
+  organizerHere: boolean;
+  waitingCount: number;
   viewerCount: number;
   peakViewers: number;
   chatLocked: boolean;
@@ -176,6 +193,7 @@ export interface SessionRealtimeState {
   workspace: SessionWorkspace;
   captions: CaptionLine[];
   participants: RoomParticipant[];
+  /** Everyone who is waiting for the organizer; only your own request for someone at the door; empty for the rest. */
   waitingRoom: WaitingGuest[];
 }
 

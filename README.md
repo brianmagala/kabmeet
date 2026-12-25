@@ -62,7 +62,8 @@ Kabmeet solves all four by combining **YouTube Live** (for large broadcasts), **
 | **Interactive Room** | Mic (`M`), Camera (`V`), Raise Hand (`H`), Desktop Screen Share, Mobile Slide/Photo Share, Live Captions, Chat/Work/People side drawers, Waiting Room, and Host Controls. |
 | **Chat, Q&A & Polls** | Switch between `Live chat` and `Top chat` (ranked by upvotes), pin key messages, filter blocked words, enforce slow mode, upvote Q&A questions, and run live multiple-choice polls. |
 | **Shared Workspace** | Real-time shared notes, collaborative task checklist, and multi-language code editor beside the video stream. |
-| **Virtual Classes** | Private lecturer-curated student allowlists (`email` or university ID), automatic attendance heartbeat logging, and CSV export. |
+| **Who Can Come In** | The organizer opens a session to anyone, or accepts people one by one. Classes let in the students on their list. See [Who can come into a session](#who-can-come-into-a-session). |
+| **Virtual Classes** | Each class has a list of registration numbers or emails. Students on it come straight in. Automatic attendance logging and CSV export. |
 | **User Profiles** | Edit full name, preferred nickname (shown in chat and room tiles), department, and upload/crop a custom profile avatar (`256×256`). |
 | **Low-Bandwidth & Mobile Ready** | **Data Saver mode** (360p / audio-first), PWA offline caching & install prompt, and custom **Kabmeet Signal Prism** network-aware loading states when connections are slow. |
 
@@ -74,13 +75,29 @@ All permissions are **strictly enforced on the server**—never just by hiding b
 
 | Role | What They Can Do |
 | :--- | :--- |
-| **Visitor** | Browse public **Discover** cards and community pages; sign in to participate. |
+| **Visitor** | Browse public **Discover** cards and community pages, and open the Watch page of sessions that are open to anyone; sign in to participate. |
 | **Member / Student** | Watch live streams and replays, send chat messages/stickers/reactions, ask and upvote Q&A, vote in polls, edit profile/nickname/avatar, join open rooms, and raise hand to speak. |
-| **Speaker** | Approved by a host or staff member to turn on microphone, camera, screen share, or slide sharing inside a room. |
+| **Speaker** | Approved by the organizer in the room to turn on microphone, camera, screen share, or slide sharing. |
 | **Moderator** | Pin or delete chat messages, toggle slow mode, lock chat, manage blocked words, and review reports. |
-| **Host** | Full live-room control: admit/deny waiting room guests, promote or demote speakers, mute or remove participants, and end a session for everyone. |
-| **Lecturer** | Create private virtual classes, upload/manage allowed student lists, monitor live attendance, and export attendance CSVs. |
-| **Admin** | Platform-wide governance: manage user accounts and roles, communities, featured sessions, and moderation reports. |
+| **Host** | Create sessions and control their own: choose who can come in, accept or decline requests, approve speakers, mute or remove participants, and end the session for everyone. |
+| **Lecturer** | The same for their own sessions, and create classes: keep the student list, follow attendance, and export it as CSV. |
+| **Admin** | Platform-wide governance: manage user accounts and roles, communities, featured sessions, and moderation reports. An admin is an organizer in every session. |
+
+### Who can come into a session
+
+The organizer is the person who created the session, or an admin. They choose who can come in when they create it, and can change it at any time in the Room, on the Watch page or in the Host Panel.
+
+| Choice | What happens |
+| :--- | :--- |
+| **Anyone** | People come straight in. A Room needs an account, the Watch page does not. |
+| **People I accept** (the default) | People sign in and send a request, and the organizer accepts or declines it. If the organizer is away, they get a notification. Someone who was accepted does not have to ask again for that session. |
+| **Class** | Students on the class list come straight in, and nobody has to accept them. Nobody else can open the class or ask to join. |
+
+- **A class list** holds registration numbers or emails. `2025/BCS/104`, `2025-bcs-104` and `2025 / BCS / 104` count as the same student. Lecturers paste the whole list, change it later with **Change students**, and can reuse the list of their last class with the same course code.
+- **Students type their registration number themselves, and Kabmeet does not check it against university records.** A number works for one account only and can be set once. If a student cannot get in, add the email of their account to the list.
+- **Someone who is removed stays out** of that session, in every tab, until the organizer lets them back in.
+- **People come in as viewers.** Camera, microphone and screen share work for the organizer, and for people the organizer approves after they raise a hand.
+- **Replays** follow the same choice as the live session.
 
 ---
 
@@ -406,7 +423,8 @@ Kabmeet is engineered specifically for **university campus networks and mobile s
 ## Security, Privacy & Safe Use
 
 - **Server-Side RBAC**: Every REST route and WebSocket event verifies the caller's role and session membership on the server (`401` when unauthenticated, `403` when unauthorized).
-- **Private Virtual Classes**: Non-enrolled users cannot view, join, or fetch chat/attendance for private classes.
+- **Entry Is Decided on the Server**: Someone who was not let into a session receives none of its chat, notes, names or video, and cannot write to it. The rules are in one file, `server/access.ts`.
+- **Private Virtual Classes**: Only students on the class list can open a class. The list itself is sent to the lecturer only.
 - **Moderation & Safety**: Hosts and moderators can lock chat, enable slow mode, block words, mute/remove disruptive peers, and handle user reports.
 - **Campus Data Ownership**: User accounts, attendance logs, chat history, and recordings stay on university servers—never sold or hosted on third-party video clouds.
 - **No Committed Secrets**: Keep `.env` files local; rotate `SESSION_SECRET`, `LIVEKIT_API_SECRET`, and `MINIO_SECRET_KEY` before production deployment.

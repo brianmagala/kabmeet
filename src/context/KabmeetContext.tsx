@@ -67,6 +67,8 @@ interface KabmeetContextValue {
     nickname?: string | null;
     department?: string | null;
     avatarUrl?: string | null;
+    /** Only while the account has none. */
+    universityId?: string;
   }) => Promise<AuthUser>;
   siteFooter: SiteFooterConfig;
   updateSiteFooter: (payload: Omit<SiteFooterConfig, 'updatedAt'>) => Promise<SiteFooterConfig>;
@@ -478,6 +480,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
       nickname?: string | null;
       department?: string | null;
       avatarUrl?: string | null;
+      universityId?: string;
     }): Promise<AuthUser> => {
       const res = await apiFetch<{ user: AuthUser }>('/api/profile', {
         method: 'PATCH',

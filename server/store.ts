@@ -40,6 +40,13 @@ export interface SessionModerationState {
   endedForAll: boolean;
 }
 
+/** Who the organizer of a session let in or kept out, as user ids. Each person is in one list at most. */
+export interface EntryLists {
+  accepted: string[];
+  declined: string[];
+  removed: string[];
+}
+
 export interface StoredPushSubscription {
   endpoint: string;
   keys: { p256dh: string; auth: string };
@@ -55,6 +62,8 @@ export interface KabmeetStoreData {
   posts: CommunityPost[];
   sessions: KabSession[];
   reminders: Record<string, string[]>; // sessionId -> userIds
+  /** The organizers' decisions per session id (server/access.ts). Missing in older stores. */
+  entry?: Record<string, EntryLists>;
   moderation: Record<string, SessionModerationState>;
   messages: Record<string, ChatMessage[]>;
   questions: Record<string, QaQuestion[]>;
@@ -225,6 +234,7 @@ function createInitialStore(): KabmeetStoreData {
         createdAt: iso(-3600_000 * 42),
       },
     ],
+    // Sample people cannot sign in, so nobody could accept a request: their public sessions are open to anyone.
     sessions: [
       {
         id: 'sess-ml-python',
@@ -244,6 +254,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 1,
         peakViewers: 42,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -265,6 +276,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 1,
         peakViewers: 27,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -286,6 +298,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 0,
         peakViewers: 0,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -307,6 +320,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 0,
         peakViewers: 0,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -328,6 +342,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 0,
         peakViewers: 0,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -349,6 +364,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 0,
         peakViewers: 0,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
       },
@@ -370,6 +386,7 @@ function createInitialStore(): KabmeetStoreData {
         viewerCount: 0,
         peakViewers: 68,
         isPrivateClass: false,
+        requireApproval: false,
         courseCode: null,
         allowedStudents: [],
         replayDurationSec: 2740,
@@ -656,6 +673,18 @@ class StoreManager {
           const townhall = fresh.sessions.find((s) => s.id === 'sess-community-townhall');
           if (townhall) {
             parsed.sessions.push(townhall);
+            dirty = true;
+          }
+        }
+        // Data saved before the sample sessions were open to anyone. A choice someone made since then is kept.
+        const openSamples = new Set(
+          createInitialStore()
+            .sessions.filter((s) => s.requireApproval === false)
+            .map((s) => s.id),
+        );
+        for (const s of parsed.sessions) {
+          if (openSamples.has(s.id) && s.requireApproval === undefined) {
+            s.requireApproval = false;
             dirty = true;
           }
         }

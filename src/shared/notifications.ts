@@ -3,7 +3,7 @@
  * The bell always works. Push is an extra copy of the same entry for people who allowed it.
  */
 
-export type NotificationKind = 'badge' | 'session-live' | 'class-soon' | 'hand-approved';
+export type NotificationKind = 'badge' | 'session-live' | 'class-soon' | 'hand-approved' | 'join-request';
 
 export interface NotificationKindDef {
   kind: NotificationKind;
@@ -17,6 +17,7 @@ export const NOTIFICATION_KINDS: readonly NotificationKindDef[] = [
   { kind: 'session-live', label: 'A club I follow goes live', hint: 'When a session starts in a community you follow.' },
   { kind: 'class-soon', label: 'A session starts in 10 minutes', hint: 'For sessions you asked to be reminded about, and classes you are enrolled in.' },
   { kind: 'hand-approved', label: 'The host approves my hand', hint: 'When you are allowed to speak.' },
+  { kind: 'join-request', label: 'Someone asks to come in', hint: 'When you host a session where you accept each person, and you are not there.' },
   { kind: 'badge', label: 'Badges and streaks', hint: 'When you earn a badge or extend a weekly streak.' },
 ] as const;
 
@@ -44,7 +45,7 @@ export interface NotificationPrefs {
 }
 
 export const DEFAULT_PREFS: NotificationPrefs = {
-  kinds: { badge: true, 'session-live': true, 'class-soon': true, 'hand-approved': true },
+  kinds: { badge: true, 'session-live': true, 'class-soon': true, 'hand-approved': true, 'join-request': true },
   quiet: { enabled: false, start: '22:00', end: '07:00' },
 };
 

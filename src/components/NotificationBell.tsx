@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Award, Bell, CheckCheck, Hand, Radio, Timer, type LucideIcon } from 'lucide-react';
+import { Award, Bell, CheckCheck, Hand, Radio, Timer, UserPlus, type LucideIcon } from 'lucide-react';
 import { useKabmeet } from '../context/KabmeetContext';
 import { parsePath } from '../lib/routes';
 import type { AppNotification, NotificationKind, NotificationsResponse } from '../shared/notifications';
@@ -9,6 +9,7 @@ const ICONS: Record<NotificationKind, LucideIcon> = {
   'session-live': Radio,
   'class-soon': Timer,
   'hand-approved': Hand,
+  'join-request': UserPlus,
 };
 
 function ago(iso: string): string {

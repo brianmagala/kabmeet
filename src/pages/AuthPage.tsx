@@ -184,7 +184,7 @@ export function AuthPage() {
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="auth-univ-id" className="block text-xs font-medium text-foreground">
-                  University ID (optional)
+                  Registration number (optional)
                 </label>
                 <input
                   id="auth-univ-id"
@@ -192,8 +192,12 @@ export function AuthPage() {
                   value={universityId}
                   onChange={(e) => setUniversityId(e.target.value)}
                   placeholder="2025/BCS/104"
+                  aria-describedby="auth-univ-hint"
                   className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm text-foreground"
                 />
+                <p id="auth-univ-hint" className="mt-1 text-[11px] text-muted">
+                  It lets you into the classes you are enrolled in.
+                </p>
               </div>
               <div>
                 <label htmlFor="auth-dept" className="block text-xs font-medium text-foreground">

@@ -45,11 +45,12 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
   const signalHandlerRef = useRef<((msg: RtcSignalMessage) => void) | null>(null);
   /** Video signals that arrive before the room's video is ready. Dropping them left that pair of people without video. */
   const earlySignalsRef = useRef<RtcSignalMessage[]>([]);
+  /** They pressed "ask", so a request that got lost with the connection is sent again. An answer ends it. */
+  const askedRef = useRef(false);
   const [connected, setConnected] = useState(false);
   const [queuedCount, setQueuedCount] = useState(0);
   const [sendingChat, setSendingChat] = useState(false);
   const [accessDenied, setAccessDenied] = useState<string | null>(null);
-  const [declinedMessage, setDeclinedMessage] = useState<string | null>(null);
   const [clientId, setClientId] = useState<string | null>(null);
   const [state, setState] = useState<SessionRealtimeState | null>(null);
   const [hearts, setHearts] = useState<FloatingHeart[]>([]);
@@ -93,9 +94,14 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
 
         switch (msg.event) {
           case 'session:init': {
+            // Also arrives on an open connection when someone is let in or sent out.
+            const snapshot = payload.snapshot as SessionRealtimeState;
             setClientId(String(payload.clientId ?? ''));
-            setDeclinedMessage(null);
-            setState(payload.snapshot as SessionRealtimeState);
+            setState(snapshot);
+            if (snapshot.entry === 'in') askedRef.current = false;
+            else if (askedRef.current && snapshot.waitingRoom.length === 0) {
+              ws.send(JSON.stringify({ event: 'room:join', payload: { forceRequest: true } }));
+            }
             break;
           }
           case 'presence:update': {
@@ -220,6 +226,8 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
             const roomPayload = payload as unknown as {
               participants: RoomParticipant[];
               waitingRoom: WaitingGuest[];
+              waitingCount: number;
+              organizerHere: boolean;
             };
             setState((prev) => {
               if (!prev) return prev;
@@ -227,10 +235,10 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
               const slides = new Map(prev.participants.map((p) => [p.clientId, p.sharedSlideUrl]));
               return {
                 ...prev,
+                ...roomPayload,
                 participants: roomPayload.participants.map((p) =>
                   p.sharedSlideUrl === undefined ? { ...p, sharedSlideUrl: slides.get(p.clientId) } : p,
                 ),
-                waitingRoom: roomPayload.waitingRoom,
               };
             });
             break;
@@ -250,14 +258,12 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
             );
             break;
           }
-          case 'room:admitted': {
-            setDeclinedMessage(null);
+          case 'room:declined': {
+            askedRef.current = false; // the page shows why: its state now says declined or removed
             break;
           }
-          case 'room:declined': {
-            setDeclinedMessage(
-              String(payload.message ?? 'The organizer declined your request to enter this session.'),
-            );
+          case 'session:refused': {
+            setAccessDenied(String(payload.message ?? 'You cannot open this session.'));
             break;
           }
           case 'room:approval_updated': {
@@ -312,9 +318,6 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
             const errMsg = String(payload.message ?? 'Action not permitted.');
             setSendingChat(false);
             pushToast(errMsg, 'error');
-            if (errMsg.toLowerCase().includes('permission')) {
-              setAccessDenied(errMsg);
-            }
             break;
           }
         }
@@ -324,7 +327,7 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
         if (cancelled) return;
         setConnected(false);
         if (ev.code === 1008) {
-          setAccessDenied('You do not have permission to access this private session.');
+          setAccessDenied((reason) => reason ?? 'You cannot open this session.');
           return;
         }
         reconnectTimer = window.setTimeout(connect, 2000);
@@ -339,11 +342,15 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
       if (sendingTimerRef.current) window.clearTimeout(sendingTimerRef.current);
       pendingQueueRef.current = [];
       earlySignalsRef.current = [];
+      askedRef.current = false;
       wsRef.current?.close();
       wsRef.current = null;
       // The closed socket's onclose is ignored, so say it here. Pages send room:join when `connected` turns true;
       // if it stayed true while the socket was replaced (sign-in loading), the join was lost on a direct link.
       setConnected(false);
+      // What we have belongs to the other session, or to the person who was signed in before.
+      setClientId(null);
+      setState(null);
     };
   }, [sessionId, signedIn, pushToast, monitor]);
 
@@ -391,7 +398,11 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
     [emit],
   );
 
-  const clearDeclined = useCallback(() => setDeclinedMessage(null), []);
+  /** Ask the organizer to come in, also after an earlier "no". */
+  const askToJoin = useCallback(() => {
+    askedRef.current = true;
+    emit('room:join', { forceRequest: true });
+  }, [emit]);
   const setSignalHandler = useCallback((handler: ((msg: RtcSignalMessage) => void) | null) => {
     signalHandlerRef.current = handler;
     if (handler) earlySignalsRef.current.splice(0).forEach(handler);
@@ -402,8 +413,7 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
     queuedCount,
     sendingChat,
     accessDenied,
-    declinedMessage,
-    clearDeclined,
+    askToJoin,
     setSignalHandler,
     clientId,
     state,

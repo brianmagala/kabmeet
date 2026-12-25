@@ -5,6 +5,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { createServer as createViteServer } from 'vite';
+import { canOpenSession, entryFor, isSessionOrganizer, refusalMessage } from './server/access';
 import {
   generateToken,
   getAllowedRoutesForRole,
@@ -48,12 +49,13 @@ import { getVideoProvider } from './server/video';
 import {
   attachWebSocketServer,
   broadcastToSession,
-  canUserAccessSession,
   getLiveViewerCount,
   getRoomSeat,
-  isAutoAdmitted,
+  refreshEntry,
+  setApprovalRequired,
 } from './server/ws';
-import type { AuthUser, UserRole } from './src/types/kabmeet';
+import { isRegistrationNumber, isStudentEntry, studentKey } from './src/shared/students';
+import type { AuthUser, KabSession, UserRole } from './src/types/kabmeet';
 
 const PORT = Number(process.env.PORT ?? 3000);
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -75,6 +77,27 @@ function sanitizeUser(u: StoredUser): AuthUser {
     role: u.role,
     createdAt: u.createdAt,
   };
+}
+
+/**
+ * A session as this person may see it: with where they stand, and the class list only for its organizer
+ * (it holds the emails and registration numbers of the whole class).
+ */
+function sessionFor<T extends KabSession>(session: T, user: StoredUser | null): T {
+  const isOrganizer = Boolean(user && isSessionOrganizer(user, session));
+  return {
+    ...session,
+    allowedStudents: isOrganizer ? session.allowedStudents : [],
+    requireApproval: session.requireApproval !== false,
+    entry: entryFor(session, user),
+    canJoin: canOpenSession(session, user),
+  };
+}
+
+/** Two accounts cannot have the same registration number, however it is written: it opens classes. */
+function numberTaken(number: string, exceptUserId?: string): boolean {
+  const key = studentKey(number);
+  return store.state.users.some((u) => u.id !== exceptUserId && u.universityId && studentKey(u.universityId) === key);
 }
 
 /** Bearer header first (tests, scripts), then the httpOnly session cookie (the browser app). */
@@ -240,10 +263,16 @@ function securityHeaders(_req: Request, res: Response, next: NextFunction) {
   next();
 }
 
+const registrationNumberSchema = z
+  .string()
+  .trim()
+  .max(40)
+  .refine(isRegistrationNumber, 'Write your registration number as on your student card, for example 2025/BCS/104.');
+
 const registerSchema = z.object({
   email: z.string().trim().email().toLowerCase(),
   fullName: z.string().trim().min(2).max(100),
-  universityId: z.string().trim().min(3).max(40).optional(),
+  universityId: registrationNumberSchema.optional(),
   department: z.string().trim().min(2).max(80).optional(),
   password: z.string().min(8).max(128),
 });
@@ -273,12 +302,23 @@ const createSessionSchema = z.object({
   scheduledAt: z.string().optional(),
 });
 
+const admissionSchema = z.object({ requireApproval: z.boolean() });
+
+/** Emails and registration numbers, each student once. Names and headings match nobody, so they are not kept. */
+const classListSchema = z
+  .array(z.string().trim().max(120))
+  .max(1000, 'A class list can have at most 1000 students.')
+  .transform((list) => [...new Map(list.filter(isStudentEntry).map((e) => [studentKey(e), e] as const)).values()])
+  .refine((list) => list.length > 0, 'Add at least one student by email or registration number.');
+
+const updateClassListSchema = z.object({ allowedStudents: classListSchema });
+
 const createClassSchema = z.object({
   courseCode: z.string().trim().min(2).max(24),
   title: z.string().trim().min(4).max(140),
   description: z.string().trim().min(8).max(500),
   communitySlug: z.string().trim().min(2).default('kab-ai'),
-  allowedStudents: z.array(z.string().trim().min(2)).min(1),
+  allowedStudents: classListSchema,
 });
 
 const createPostSchema = z.object({
@@ -319,6 +359,7 @@ const updateProfileSchema = z.object({
   nickname: z.string().trim().max(40, 'Nickname must be 40 characters or fewer.').nullable().optional(),
   department: z.string().trim().max(80).nullable().optional(),
   avatarUrl: safeAvatarSchema.nullable().optional(),
+  universityId: registrationNumberSchema.optional(),
 });
 
 async function startServer() {
@@ -398,19 +439,31 @@ async function startServer() {
       return;
     }
 
-    const passwordHash = await hashPassword(parsed.data.password);
-    const adminUser: StoredUser = {
+    // A second account with the same email would lock the first one out, so that account becomes the admin instead.
+    const existing = store.state.users.find((u) => u.email === parsed.data.email && u.isActive);
+    if (existing) {
+      const ok = existing.passwordHash !== null && (await verifyPassword(parsed.data.password, existing.passwordHash));
+      if (!ok) {
+        res.status(409).json({
+          message: 'This email already has an account. Enter the password of that account, or use another email.',
+        });
+        return;
+      }
+    }
+
+    const adminUser: StoredUser = existing ?? {
       id: `usr-admin-${randomUUID()}`,
       email: parsed.data.email,
       universityId: 'KAB/ADMIN/001',
       fullName: parsed.data.fullName,
       department: 'Kabale University AI Lab',
       role: 'ADMIN',
-      passwordHash,
+      passwordHash: await hashPassword(parsed.data.password),
       isActive: true,
       createdAt: new Date().toISOString(),
     };
-    store.state.users.unshift(adminUser);
+    adminUser.role = 'ADMIN';
+    if (!existing) store.state.users.unshift(adminUser);
     store.state.adminClaimed = true;
     store.save();
 
@@ -427,21 +480,22 @@ async function startServer() {
   app.post('/api/auth/register', async (req, res) => {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ message: 'Please enter a valid name, email, and 8+ character password.' });
+      const badNumber = parsed.error.issues.find((i) => i.path[0] === 'universityId');
+      res.status(400).json({ message: badNumber?.message ?? 'Please enter a valid name, email, and 8+ character password.' });
       return;
     }
 
-    const existing = store.state.users.find(
-      (u) =>
-        u.email === parsed.data.email ||
-        (parsed.data.universityId && u.universityId === parsed.data.universityId),
-    );
-    if (existing) {
-      res.status(409).json({ message: 'An account with that email or university ID already exists.' });
-      return;
-    }
-
+    // Hashed first, so nothing can happen between the checks below and saving the account.
     const passwordHash = await hashPassword(parsed.data.password);
+    if (store.state.users.some((u) => u.email === parsed.data.email)) {
+      res.status(409).json({ message: 'An account with that email already exists.' });
+      return;
+    }
+    if (parsed.data.universityId && numberTaken(parsed.data.universityId)) {
+      res.status(409).json({ message: 'An account with that registration number already exists.' });
+      return;
+    }
+
     const created: StoredUser = {
       id: `usr-${randomUUID()}`,
       email: parsed.data.email,
@@ -570,7 +624,7 @@ async function startServer() {
     const sessions = store.state.sessions
       .filter((s) => s.communitySlug === slug && !s.isPrivateClass)
       .map((s) => ({
-        ...s,
+        ...sessionFor(s, req.authUser ?? null),
         reminded: uid ? (store.state.reminders[s.id] ?? []).includes(uid) : false,
       }));
     const posts = store.state.posts.filter((p) => p.communitySlug === slug);
@@ -668,10 +722,9 @@ async function startServer() {
               ? reminderCount
               : s.peakViewers;
         return {
-          ...s,
+          ...sessionFor(s, req.authUser ?? null),
           hostAvatarUrl: hostUser?.avatarUrl ?? null,
           attendeeCount,
-          requireApproval: s.requireApproval !== false,
           hasRecording: Boolean(s.hasRecording || s.status === 'REPLAY' || s.replayDurationSec),
           isInteractive: Boolean(s.isInteractive || s.mode === 'ROOM' || s.mode === 'CLASS'),
           hasQa: Boolean(s.hasQa || qaCount > 0),
@@ -689,10 +742,8 @@ async function startServer() {
       res.status(404).json({ message: 'Session not found.' });
       return;
     }
-    if (!canUserAccessSession(id, req.authUser ?? null)) {
-      res.status(403).json({
-        message: 'This virtual class is private. Only enrolled students and the lecturer can join.',
-      });
+    if (!canOpenSession(session, req.authUser ?? null)) {
+      res.status(403).json({ message: refusalMessage(session, req.authUser ?? null) });
       return;
     }
     const uid = req.authUser?.id;
@@ -701,7 +752,7 @@ async function startServer() {
     const qaCount = (store.state.questions[id] ?? []).length;
     res.json({
       session: {
-        ...session,
+        ...sessionFor(session, req.authUser ?? null),
         hostAvatarUrl: hostUser?.avatarUrl ?? null,
         attendeeCount:
           session.status === 'LIVE'
@@ -709,7 +760,6 @@ async function startServer() {
             : session.status === 'UPCOMING'
               ? reminderCount
               : session.peakViewers,
-        requireApproval: session.requireApproval !== false,
         hasRecording: Boolean(
           session.hasRecording || session.status === 'REPLAY' || session.replayDurationSec,
         ),
@@ -717,7 +767,6 @@ async function startServer() {
           session.isInteractive || session.mode === 'ROOM' || session.mode === 'CLASS',
         ),
         hasQa: Boolean(session.hasQa || qaCount > 0),
-        canJoin: true,
         reminded: uid ? (store.state.reminders[id] ?? []).includes(uid) : false,
       },
     });
@@ -776,7 +825,7 @@ async function startServer() {
       store.save();
       res.status(201).json({
         session: {
-          ...created,
+          ...sessionFor(created, req.authUser!),
           hostAvatarUrl: req.authUser!.avatarUrl ?? null,
           attendeeCount: 0,
         },
@@ -794,10 +843,8 @@ async function startServer() {
       res.status(404).json({ message: 'Session not found.' });
       return;
     }
-    if (!canUserAccessSession(sessionId, user)) {
-      res.status(403).json({
-        message: 'This virtual class is private. Only enrolled students and the lecturer can join.',
-      });
+    if (!canOpenSession(session, user)) {
+      res.status(403).json({ message: refusalMessage(session, user) });
       return;
     }
 
@@ -812,21 +859,20 @@ async function startServer() {
       return;
     }
 
-    // People in the waiting room get no video until the host lets them in.
+    // Someone at the door gets no video until the organizer lets them in.
     const seat = getRoomSeat(sessionId, user.id);
     if (seat?.state === 'waiting') {
       res.status(403).json({ code: 'WAITING', message: 'The host has not let you in yet.' });
       return;
     }
-    if (!seat && !isAutoAdmitted(user, session)) {
+    if (entryFor(session, user) !== 'in') {
       res.status(403).json({ code: 'NOT_IN_ROOM', message: 'Join the room first, then your video will connect.' });
       return;
     }
 
-    // Hosts and speakers may publish. A member may publish only after the host approves them.
-    const admitted = seat?.state === 'admitted' ? seat : null;
-    const canPublish = admitted ? admitted.isSpeaker : isStaffOrHost(user.role) || user.role === 'SPEAKER';
-    const canUseMicrophone = !(admitted && admitted.mutedByHost);
+    // The organizer may send video and sound. Everyone else only after the organizer approves them as a speaker.
+    const canPublish = seat ? seat.isSpeaker : isSessionOrganizer(user, session);
+    const canUseMicrophone = !seat?.mutedByHost;
 
     try {
       const issued = await video.createRoomToken({
@@ -855,6 +901,10 @@ async function startServer() {
     const session = store.state.sessions.find((s) => s.id === id);
     if (!session) {
       res.status(404).json({ message: 'Session not found.' });
+      return;
+    }
+    if (!canOpenSession(session, req.authUser!)) {
+      res.status(403).json({ message: refusalMessage(session, req.authUser!) });
       return;
     }
     if (!store.state.reminders[id]) store.state.reminders[id] = [];
@@ -899,7 +949,7 @@ async function startServer() {
       }
       store.save();
       broadcastToSession(id, 'session:status', { status: nextStatus });
-      res.json({ session });
+      res.json({ session: sessionFor(session, req.authUser!) });
     },
   );
 
@@ -917,10 +967,17 @@ async function startServer() {
         res.status(403).json({ message: 'Only the session organizer or an admin can change admission rules.' });
         return;
       }
-      session.requireApproval = Boolean(req.body?.requireApproval);
-      store.save();
-      broadcastToSession(id, 'room:approval_updated', { requireApproval: session.requireApproval });
-      res.json({ session });
+      if (session.isPrivateClass) {
+        res.status(400).json({ message: 'A class follows its student list. Change the list to change who can come in.' });
+        return;
+      }
+      const parsed = admissionSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ message: 'Choose who can come in: anyone, or people you accept.' });
+        return;
+      }
+      setApprovalRequired(session, parsed.data.requireApproval);
+      res.json({ session: sessionFor(session, req.authUser!) });
     },
   );
 
@@ -930,13 +987,9 @@ async function startServer() {
     const classes = store.state.sessions
       .filter((s) => s.isPrivateClass)
       .map((s) => {
-        const canJoin = canUserAccessSession(s.id, user);
-        const isManager = Boolean(user && (user.role === 'ADMIN' || user.id === s.hostId));
+        const isManager = Boolean(user && isSessionOrganizer(user, s));
         return {
-          ...s,
-          // Never expose full student allow-list to unauthorized callers
-          allowedStudents: isManager ? s.allowedStudents : [],
-          canJoin,
+          ...sessionFor(s, user),
           attendanceCount: isManager
             ? store.state.attendance.filter((a) => a.classId === s.id).length
             : undefined,
@@ -951,9 +1004,8 @@ async function startServer() {
     (req: AuthedRequest, res) => {
       const parsed = createClassSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({
-          message: 'Please provide course code, class title, description, and at least one student email or ID.',
-        });
+        const badList = parsed.error.issues.find((i) => i.path[0] === 'allowedStudents');
+        res.status(400).json({ message: badList?.message ?? 'Please provide a course code, class title and description.' });
         return;
       }
       const community = store.state.communities.find((c) => c.slug === parsed.data.communitySlug);
@@ -978,7 +1030,34 @@ async function startServer() {
       };
       store.state.sessions.unshift(created);
       store.save();
-      res.status(201).json({ classSession: { ...created, canJoin: true } });
+      res.status(201).json({ classSession: sessionFor(created, req.authUser!) });
+    },
+  );
+
+  // Change who is on a class list. New students can come in at once, and those taken off are sent out.
+  app.patch(
+    '/api/classes/:id/students',
+    requireRoles('LECTURER', 'ADMIN'),
+    (req: AuthedRequest, res) => {
+      const id = String(req.params.id);
+      const classSession = store.state.sessions.find((s) => s.id === id && s.isPrivateClass);
+      if (!classSession) {
+        res.status(404).json({ message: 'Virtual class not found.' });
+        return;
+      }
+      if (!isSessionOrganizer(req.authUser!, classSession)) {
+        res.status(403).json({ message: 'Only the class lecturer or an admin can change the student list.' });
+        return;
+      }
+      const parsed = updateClassListSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ message: parsed.error.issues[0]?.message ?? 'Send the list of students.' });
+        return;
+      }
+      classSession.allowedStudents = parsed.data.allowedStudents;
+      store.save();
+      refreshEntry(id);
+      res.json({ classSession: sessionFor(classSession, req.authUser!) });
     },
   );
 
@@ -1008,8 +1087,14 @@ async function startServer() {
       res.status(404).json({ message: 'Virtual class not found.' });
       return;
     }
-    if (!canUserAccessSession(id, req.authUser!)) {
-      res.status(403).json({ message: 'You are not enrolled in this private virtual class.' });
+    const entry = entryFor(classSession, req.authUser!);
+    if (entry !== 'in') {
+      res.status(403).json({
+        message:
+          entry === 'removed'
+            ? 'The lecturer removed you from this class.'
+            : refusalMessage(classSession, req.authUser!),
+      });
       return;
     }
 
@@ -1057,7 +1142,7 @@ async function startServer() {
       }
 
       const records = store.state.attendance.filter((a) => a.classId === id);
-      const header = ['University ID', 'Full Name', 'Email', 'Joined At', 'Last Active', 'Duration (min)'];
+      const header = ['Registration Number', 'Full Name', 'Email', 'Joined At', 'Last Active', 'Duration (min)'];
       const rows = records.map((r) => [
         escapeCsvCell(r.universityId),
         escapeCsvCell(r.fullName),
@@ -1085,11 +1170,10 @@ async function startServer() {
       .map(([slug]) => slug);
     const myCommunities = store.state.communities.filter((c) => myFollowedSlugs.includes(c.slug));
 
-    const mySessions = store.state.sessions.filter(
-      (s) =>
-        s.hostId === user.id ||
-        (store.state.reminders[s.id] ?? []).includes(user.id),
-    );
+    const mySessions = store.state.sessions
+      .filter((s) => s.hostId === user.id || (store.state.reminders[s.id] ?? []).includes(user.id))
+      .filter((s) => canOpenSession(s, user))
+      .map((s) => sessionFor(s, user));
     const myAttendance = store.state.attendance
       .filter((a) => a.userId === user.id)
       .map((a) => {
@@ -1117,6 +1201,21 @@ async function startServer() {
     }
 
     const user = req.authUser!;
+    const number = parsed.data.universityId;
+    if (number && studentKey(number) !== studentKey(user.universityId ?? '')) {
+      // It opens classes and names the student in attendance, so it is set once and not changed later.
+      if (user.universityId) {
+        res.status(409).json({
+          message: `Your registration number is already set to ${user.universityId}. If it is wrong, ask your lecturer to put your email on the class list.`,
+        });
+        return;
+      }
+      if (numberTaken(number, user.id)) {
+        res.status(409).json({ message: 'An account with that registration number already exists.' });
+        return;
+      }
+      user.universityId = number;
+    }
     user.fullName = parsed.data.fullName;
     if (parsed.data.nickname !== undefined) {
       user.nickname = parsed.data.nickname && parsed.data.nickname.length > 0 ? parsed.data.nickname : null;
@@ -1197,6 +1296,7 @@ async function startServer() {
     'session-live': z.boolean().optional(),
     'class-soon': z.boolean().optional(),
     'hand-approved': z.boolean().optional(),
+    'join-request': z.boolean().optional(),
   });
   const prefsSchema = z.object({
     kinds: kindsShape.optional(),

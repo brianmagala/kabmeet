@@ -243,7 +243,7 @@ export function AdminPage() {
                 <thead>
                   <tr className="border-b border-border text-muted">
                     <th className="py-2.5 pr-4 uppercase tracking-wider">Member</th>
-                    <th className="py-2.5 pr-4 uppercase tracking-wider">University ID</th>
+                    <th className="py-2.5 pr-4 uppercase tracking-wider">Reg. number</th>
                     <th className="py-2.5 pr-4 uppercase tracking-wider">Department</th>
                     <th className="py-2.5 uppercase tracking-wider">Role</th>
                   </tr>

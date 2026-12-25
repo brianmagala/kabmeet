@@ -6,14 +6,12 @@ import {
   CircleHelp,
   Flag,
   LayoutPanelLeft,
-  Lock,
   MessageSquare,
   Pause,
   Pin,
   Play,
   Radio,
   Send,
-  ShieldCheck,
   Sticker,
   ThumbsUp,
   Trash2,
@@ -23,7 +21,8 @@ import { useKabmeet } from '../context/KabmeetContext';
 import { useSessionRealtime } from '../hooks/useSessionRealtime';
 import { WorkspacePanel } from '../components/WorkspacePanel';
 import { KabmeetLoadingCard } from '../components/KabmeetLoader';
-import { HopDots, PillPulseButton, SignalBars, ThreadLoader } from '../components/KabmeetMoments';
+import { EntryChoice, JoinRequests, SessionDoor } from '../components/SessionEntry';
+import { HopDots, PillPulseButton, SignalBars } from '../components/KabmeetMoments';
 import {
   FloatingReactionsOverlay,
   ReactionBar,
@@ -70,8 +69,7 @@ export function WatchPage() {
     queuedCount,
     sendingChat,
     accessDenied,
-    declinedMessage,
-    clearDeclined,
+    askToJoin,
     clientId,
     state,
     hearts,
@@ -140,12 +138,11 @@ export function WatchPage() {
     loadSession();
   }, [loadSession]);
 
-  // Register organizer automatically on the session channel so pending viewers can see them online
+  // The organizer is in the room from here too. Everyone else just watches, without a seat.
+  const entry = state?.entry ?? session?.entry;
   useEffect(() => {
-    if (connected && user && session && (role === 'ADMIN' || session.hostId === user.id)) {
-      emit('room:join', { micOn: false, camOn: false, requireWaitingRoom: false });
-    }
-  }, [connected, user, session, role, emit]);
+    if (clientId && isOrganizer) emit('room:join', { micOn: false, camOn: false });
+  }, [clientId, isOrganizer, emit]);
 
   // Replay playback timer for REPLAY sessions
   useEffect(() => {
@@ -158,14 +155,14 @@ export function WatchPage() {
 
   // Automatic attendance heartbeat when watching a private class
   useEffect(() => {
-    if (!session?.isPrivateClass || !user) return;
+    if (!session?.isPrivateClass || !user || entry !== 'in') return;
     const ping = () => {
       apiFetch(`/api/classes/${session.id}/attendance/ping`, { method: 'POST' }).catch(() => {});
     };
     ping();
     const id = window.setInterval(ping, 15_000);
     return () => window.clearInterval(id);
-  }, [session?.id, session?.isPrivateClass, user, apiFetch]);
+  }, [session?.id, session?.isPrivateClass, entry, user, apiFetch]);
 
   const displayedMessages = useMemo(() => {
     const list = state?.messages ?? [];
@@ -181,16 +178,6 @@ export function WatchPage() {
     if (!state?.pinnedMessageId) return null;
     return state.messages.find((m) => m.id === state.pinnedMessageId) ?? null;
   }, [state?.messages, state?.pinnedMessageId]);
-
-  const myParticipant = useMemo(() => {
-    if (!state || !clientId) return null;
-    return state.participants.find((p) => p.clientId === clientId) ?? null;
-  }, [state, clientId]);
-
-  const amWaiting = useMemo(() => {
-    if (!state || !clientId) return false;
-    return state.waitingRoom.some((w) => w.clientId === clientId);
-  }, [state, clientId]);
 
   const handleFollowCommunity = async () => {
     if (!community || followingBusy) return;
@@ -315,150 +302,18 @@ export function WatchPage() {
           <p className="mt-2 text-sm text-muted">
             {accessDenied || error || 'This session could not be found.'}
           </p>
-          <button
-            type="button"
-            onClick={() => navigate('discover')}
-            className="mt-5 h-10 rounded-full bg-signal-green px-6 text-xs font-semibold uppercase tracking-wider text-night-forest"
-          >
-            Back to Discover
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const approvalRequired =
-    session.status === 'LIVE' &&
-    !state?.endedForAll &&
-    !session.isPrivateClass &&
-    (state?.requireApproval ?? session.requireApproval ?? true);
-
-  if (approvalRequired && !isOrganizer && !myParticipant) {
-    if (!user) {
-      return (
-        <div className="mx-auto max-w-lg px-4 py-14 text-center">
-          <div className="rounded-xl border border-border bg-surface p-6 shadow-sm sm:p-8">
-            <Lock className="mx-auto h-9 w-9 text-amber-gold" strokeWidth={2} />
-            <h1 className="mt-4 font-display text-2xl font-bold uppercase">Permission required</h1>
-            <p className="mt-2 text-sm text-muted">
-              The organizer (<strong>{session.hostName}</strong>) decides who can view{' '}
-              <strong>{session.title}</strong>. Sign in to ask permission first.
-            </p>
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => navigate('auth')}
-                className="inline-flex h-10 items-center justify-center rounded-full bg-signal-green px-6 text-xs font-semibold text-night-forest"
-              >
-                Sign in to ask permission
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('discover')}
-                className="inline-flex h-10 items-center justify-center rounded-full border border-border px-5 text-xs font-medium text-foreground hover:bg-background"
-              >
-                Back to Discover
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    if (declinedMessage) {
-      return (
-        <div className="mx-auto max-w-lg px-4 py-14 text-center">
-          <div className="rounded-xl border border-live-red/40 bg-surface p-6 shadow-sm sm:p-8">
-            <ShieldCheck className="mx-auto h-9 w-9 text-live-red" strokeWidth={2} />
-            <h1 className="mt-4 font-display text-2xl font-bold uppercase text-live-red">
-              Request not accepted
-            </h1>
-            <p className="mt-2 text-sm text-muted">
-              {declinedMessage} Only the organizer (<strong>{session.hostName}</strong>) can accept
-              viewers into this session.
-            </p>
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  clearDeclined();
-                  emit('room:join', {
-                    micOn: false,
-                    camOn: false,
-                    requireWaitingRoom: true,
-                    forceRequest: true,
-                  });
-                }}
-                className="inline-flex h-10 items-center justify-center rounded-full bg-signal-green px-5 text-xs font-semibold text-night-forest"
-              >
-                Ask permission again
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('discover')}
-                className="inline-flex h-10 items-center justify-center rounded-full border border-border px-5 text-xs font-medium text-foreground hover:bg-background"
-              >
-                Back to Discover
-              </button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-
-    const hostInRoom = (state?.participants ?? []).some(
-      (p) => p.userId === session.hostId || p.role === 'ADMIN',
-    );
-    return (
-      <div className="mx-auto max-w-lg px-4 py-14 text-center">
-        <div className="rounded-xl border border-border bg-surface p-6 shadow-sm sm:p-8">
-          <div className="mb-4 flex items-center justify-between gap-3">
-            <SignalBars
-              level={!connected ? 'reconnecting' : hostInRoom ? 'strong' : 'weak'}
-              label={!connected ? 'Reconnecting' : hostInRoom ? 'Organizer online' : 'Organizer not live yet'}
-            />
-            <span className="rounded-full bg-background px-2.5 py-1 font-mono text-[11px] uppercase tracking-wider text-muted">
-              {(state?.waitingRoom ?? []).length} waiting
-            </span>
-          </div>
-          <ThreadLoader fromLabel="YOU" toLabel="HOST" className="mx-auto max-w-sm py-2" />
-          <h1 className="mt-4 font-display text-2xl font-bold uppercase">
-            {amWaiting ? 'Waiting for organizer permission' : 'Ask organizer permission to view'}
-          </h1>
-          <p className="mt-2 text-sm text-muted">
-            {amWaiting ? (
-              <>
-                You asked <strong>{session.hostName}</strong> for permission to view{' '}
-                <strong>{session.title}</strong>. Once they accept you, the stream and chat will
-                open automatically.
-              </>
-            ) : (
-              <>
-                The organizer (<strong>{session.hostName}</strong>) requires viewers to seek
-                permission first before watching <strong>{session.title}</strong>.
-              </>
-            )}
-          </p>
-          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-            {!amWaiting && (
-              <button
-                type="button"
-                onClick={() =>
-                  emit('room:join', {
-                    micOn: false,
-                    camOn: false,
-                    requireWaitingRoom: true,
-                  })
-                }
-                className="inline-flex h-10 items-center justify-center rounded-full bg-signal-green px-6 text-xs font-semibold text-night-forest transition-transform hover:brightness-95 active:scale-[0.98]"
-              >
-                Ask {session.hostName} for permission
-              </button>
-            )}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="h-11 rounded-full bg-signal-green px-6 text-xs font-semibold text-night-forest"
+            >
+              Try again
+            </button>
             <button
               type="button"
               onClick={() => navigate('discover')}
-              className="inline-flex h-10 items-center justify-center rounded-full border border-border px-5 text-xs font-medium text-foreground hover:bg-background"
+              className="h-11 rounded-full border border-border px-5 text-xs font-medium hover:bg-background"
             >
               Back to Discover
             </button>
@@ -468,73 +323,24 @@ export function WatchPage() {
     );
   }
 
+  if (entry && entry !== 'in') {
+    return <SessionDoor session={session} entry={entry} state={state} connected={connected} onAsk={askToJoin} />;
+  }
+
   const viewerCount = state?.viewerCount ?? session.viewerCount;
   const waitingRoom = state?.waitingRoom ?? [];
   const latestCaption = state?.captions[state.captions.length - 1];
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-      {isOrganizer && !session.isPrivateClass && (
+      {isOrganizer && (
         <div className="mb-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-xs">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 text-kab-blue dark:text-signal-green" />
-              <span className="font-semibold">
-                Organizer admission:{' '}
-                {approvalRequired ? 'Viewers seek permission first' : 'Open to all viewers'}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => emit('room:set_approval', { requireApproval: !approvalRequired })}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold transition-colors ${
-                approvalRequired
-                  ? 'border-amber-gold/60 bg-amber-gold/15 text-amber-gold'
-                  : 'border-border text-muted hover:text-foreground'
-              }`}
-            >
-              <Lock className="h-3 w-3" />
-              <span>{approvalRequired ? 'Permission required: ON' : 'Permission required: OFF'}</span>
-            </button>
-          </div>
-
-          {waitingRoom.length > 0 && (
-            <div
-              role="region"
-              aria-label="Viewer permission requests"
-              className="rounded-xl border border-sun-yellow/60 bg-surface px-4 py-3 shadow-sm"
-            >
-              <p className="font-display text-sm font-bold uppercase tracking-wide text-sun-yellow">
-                Viewers seeking permission ({waitingRoom.length})
-              </p>
-              <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {waitingRoom.map((g) => (
-                  <div
-                    key={g.clientId}
-                    className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs"
-                  >
-                    <span className="truncate font-medium">{g.fullName}</span>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => emit('room:admit_guest', { clientId: g.clientId })}
-                        className="rounded-full bg-signal-green px-3 py-1 text-[11px] font-semibold text-night-forest"
-                      >
-                        Accept
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => emit('room:deny_guest', { clientId: g.clientId })}
-                        className="rounded-full border border-live-red/50 px-2.5 py-1 text-[11px] font-semibold text-live-red hover:bg-live-red/10"
-                      >
-                        Do not accept
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+          {!session.isPrivateClass && (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3">
+              <EntryChoice requireApproval={state?.requireApproval ?? session.requireApproval ?? true} emit={emit} />
             </div>
           )}
+          <JoinRequests requests={waitingRoom} emit={emit} />
         </div>
       )}
 

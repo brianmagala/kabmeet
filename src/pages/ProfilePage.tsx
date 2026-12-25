@@ -70,6 +70,7 @@ export function ProfilePage() {
   const [fullName, setFullName] = useState('');
   const [nickname, setNickname] = useState('');
   const [department, setDepartment] = useState('');
+  const [regNumber, setRegNumber] = useState('');
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -101,6 +102,7 @@ export function ProfilePage() {
     setFullName(current.fullName);
     setNickname(current.nickname ?? '');
     setDepartment(current.department ?? '');
+    setRegNumber(current.universityId ?? '');
     setAvatarUrl(current.avatarUrl ?? null);
     setEditOpen(true);
   };
@@ -135,6 +137,7 @@ export function ProfilePage() {
         nickname: nickname.trim() || null,
         department: department.trim() || null,
         avatarUrl,
+        universityId: (data?.user ?? user)?.universityId ? undefined : regNumber.trim() || undefined,
       });
       setData((prev) => (prev ? { ...prev, user: updated } : prev));
       setEditOpen(false);
@@ -249,7 +252,7 @@ export function ProfilePage() {
             </div>
             <p className="mt-1 text-xs text-mist/85">
               {profileUser.email}
-              {profileUser.universityId ? ` · ID: ${profileUser.universityId}` : ''}
+              {profileUser.universityId ? ` · Reg. no. ${profileUser.universityId}` : ''}
               {profileUser.department ? ` · ${profileUser.department}` : ''}
             </p>
             <button
@@ -496,6 +499,27 @@ export function ProfilePage() {
                 />
                 <p className="mt-1 text-[11px] text-muted">
                   Shown in the top bar, live session chat, and interactive rooms.
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="prof-reg" className="block text-xs font-medium">
+                  Registration number
+                </label>
+                <input
+                  id="prof-reg"
+                  type="text"
+                  maxLength={40}
+                  readOnly={Boolean(profileUser.universityId)}
+                  value={regNumber}
+                  onChange={(e) => setRegNumber(e.target.value)}
+                  placeholder="e.g. 2025/BCS/104"
+                  className="mt-1 h-11 w-full rounded-xl border border-border bg-background px-3.5 text-sm read-only:text-muted"
+                />
+                <p className="mt-1 text-[11px] text-muted">
+                  {profileUser.universityId
+                    ? 'It cannot be changed. If it is wrong, ask your lecturer to put your email on the class list.'
+                    : 'It lets you into the classes you are enrolled in. You can set it once, so check it before you save.'}
                 </p>
               </div>
 

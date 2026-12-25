@@ -31,8 +31,8 @@ University networks often block UDP and unusual ports. Without TURN, students on
 
 ### What the server decides
 - A join token lasts 10 minutes and is only needed to connect.
-- Hosts, moderators, lecturers, admins and SPEAKER accounts may publish. A member may publish only after the host approves their raised hand; the host can mute them or send them back to the audience at any time, and the media server is told straight away.
-- People waiting in the waiting room, and people outside a private class, get no token.
+- The organizer of a session (the person who created it, or an admin) may publish. Everyone else may publish only after the organizer approves their raised hand, whatever role their account has. The organizer can mute them or send them back to the audience at any time, and the media server is told straight away.
+- People who are not let in get no token: those who are still waiting, were declined or removed, or are not on the class list. The rules are in `server/access.ts`.
 - Capacity: plan a 4-core server with about 200 Mbps of upload for 100 viewers. In a local test LiveKit 1.9.4 carried one 720p speaker to 100 viewers at about 100 Mbps and 1.5 cores, and four speakers at about 170 Mbps and 2 cores. Run `lk perf load-test` on the real server before relying on it.
 
 ## 3. Sign-in cookies and the reverse proxy

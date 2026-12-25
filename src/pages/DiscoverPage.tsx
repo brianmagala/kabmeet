@@ -28,7 +28,7 @@ export function DiscoverPage() {
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newCommunity, setNewCommunity] = useState('indabax');
-  const [newMode, setNewMode] = useState<'WATCH' | 'ROOM'>('WATCH');
+  const [newMode, setNewMode] = useState<'WATCH' | 'ROOM'>('ROOM');
   const [newContentType, setNewContentType] = useState<'' | SessionContentType>('');
   const [startNow, setStartNow] = useState(true);
   const [requireApproval, setRequireApproval] = useState(true);
@@ -424,7 +424,7 @@ export function DiscoverPage() {
           aria-label="Create session"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
         >
-          <div className="w-full max-w-lg rounded-xl border border-border bg-surface-elevated p-6 text-foreground shadow-xl">
+          <div className="max-h-full w-full max-w-lg overflow-y-auto rounded-xl border border-border bg-surface-elevated p-6 text-foreground shadow-xl">
             <div className="flex items-center justify-between border-b border-border pb-3">
               <h2 className="font-display text-xl font-bold uppercase tracking-wide">
                 Host or schedule a session
@@ -484,8 +484,8 @@ export function DiscoverPage() {
                     onChange={(e) => setNewMode(e.target.value as 'WATCH' | 'ROOM')}
                     className="mt-1 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm"
                   >
-                    <option value="WATCH">Watch Livestream (YouTube style)</option>
                     <option value="ROOM">Interactive Room (Meet style)</option>
+                    <option value="WATCH">Watch Livestream (YouTube style)</option>
                   </select>
                 </div>
               </div>
@@ -533,15 +533,54 @@ export function DiscoverPage() {
                 <span>Go live immediately on Discover (uncheck to list as Upcoming)</span>
               </label>
 
-              <label className="flex items-center gap-2.5 text-xs font-medium">
-                <input
-                  type="checkbox"
-                  checked={requireApproval}
-                  onChange={(e) => setRequireApproval(e.target.checked)}
-                  className="h-4 w-4 accent-indaba-deep-green"
-                />
-                <span>Require my permission first (accept or decline viewers before they enter)</span>
-              </label>
+              <fieldset>
+                <legend className="text-xs font-medium">Who can come in</legend>
+                <div className="mt-1 grid gap-2 sm:grid-cols-2">
+                  {[
+                    {
+                      required: false,
+                      label: 'Anyone',
+                      hint:
+                        newMode === 'ROOM'
+                          ? 'Everyone with an account comes straight in, without asking.'
+                          : 'Everyone comes straight in, even without an account.',
+                    },
+                    { required: true, label: 'People I accept', hint: 'Each person asks, and you accept or decline.' },
+                  ].map(({ required, label, hint }) => (
+                    <label
+                      key={label}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-xl border bg-background p-3 text-xs ${
+                        requireApproval === required ? 'border-signal-green' : 'border-border'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="sess-entry"
+                        checked={requireApproval === required}
+                        onChange={() => setRequireApproval(required)}
+                        className="mt-0.5 h-4 w-4 accent-indaba-deep-green"
+                      />
+                      <span>
+                        <span className="block font-semibold">{label}</span>
+                        <span className="mt-0.5 block text-muted">{hint}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {role !== 'HOST' && (
+                  <p className="mt-2 text-xs text-muted">
+                    Teaching a course?{' '}
+                    <button
+                      type="button"
+                      onClick={() => navigate('classes')}
+                      className="font-semibold text-kab-blue underline underline-offset-2 dark:text-signal-green"
+                    >
+                      Create a class instead
+                    </button>
+                    . Students on its list come straight in, and nobody else can.
+                  </p>
+                )}
+              </fieldset>
 
               <div className="flex justify-end gap-3 pt-2">
                 <button
