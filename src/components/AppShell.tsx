@@ -134,6 +134,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { key: 'admin', label: 'Admin', visible: role === 'ADMIN' },
   ];
 
+  const visibleLinks = navLinks.filter((l) => l.visible);
+
   const mobileTabs: Array<{ key: AppRoute; label: string; icon: typeof Radio }> = [
     { key: 'discover', label: 'Discover', icon: Radio },
     { key: 'communities', label: 'Clubs', icon: Users },
@@ -170,30 +172,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </button>
 
           {/* Spaced-Capitals Primary Nav */}
-          <nav aria-label="Primary navigation" className="hidden items-center gap-5 md:flex lg:gap-7">
-            {navLinks
-              .filter((l) => l.visible)
-              .map((link) => {
-                const active = route === link.key || (link.key === 'events' && route === 'event');
-                return (
-                  <button
-                    key={link.key}
-                    type="button"
-                    onClick={() => navigate(link.key, { communitySlug: null })}
-                    className={`relative shrink-0 whitespace-nowrap py-2 text-xs font-medium uppercase tracking-[0.14em] transition-colors duration-150 ${
-                      active ? 'text-signal-green' : 'text-white/85 hover:text-white'
-                    }`}
-                  >
-                    {link.label}
-                    {active && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute inset-x-0 -bottom-[1px] h-0.5 rounded-full bg-signal-green"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+          {/* Hosts and admins have more links. They scroll here before they push the buttons on the right off the screen. */}
+          <nav
+            aria-label="Primary navigation"
+            className={`hidden min-w-0 items-center gap-5 overflow-x-auto pb-px [scrollbar-width:none] md:flex ${
+              visibleLinks.length > 5 ? '' : 'lg:gap-7'
+            }`}
+          >
+            {visibleLinks.map((link) => {
+              const active = route === link.key || (link.key === 'events' && route === 'event');
+              return (
+                <button
+                  key={link.key}
+                  type="button"
+                  onClick={() => navigate(link.key, { communitySlug: null })}
+                  className={`relative shrink-0 whitespace-nowrap py-2 text-xs font-medium uppercase tracking-[0.14em] transition-colors duration-150 ${
+                    active ? 'text-signal-green' : 'text-white/85 hover:text-white'
+                  }`}
+                >
+                  {link.label}
+                  {active && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 -bottom-[1px] h-0.5 rounded-full bg-signal-green"
+                    />
+                  )}
+                </button>
+              );
+            })}
           </nav>
 
           {/* Actions */}
