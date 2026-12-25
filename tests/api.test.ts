@@ -168,4 +168,23 @@ describe('rate limits', () => {
     assert.ok(codes.includes(401), 'early attempts are normal failures');
     assert.ok(codes.includes(429), `expected a 429 in ${codes.join(',')}`);
   });
+
+  test('a class behind one shared address can register and sign in, even while someone there guesses passwords', async () => {
+    const emails = Array.from({ length: 25 }, (_, i) => `class${i}@kab.ac.ug`);
+    await Promise.all(emails.map((email) => register(email)));
+
+    // Spelling the address differently must not give extra tries.
+    const guesses: number[] = [];
+    for (let i = 0; i < 14; i++) {
+      const email = i % 2 ? emails[0] : ` ${emails[0].toUpperCase()} `;
+      guesses.push((await call('POST', '/api/auth/login', { email, password: 'bad-password' })).status);
+    }
+    assert.equal(guesses.filter((code) => code === 401).length, 10, `10 tries, then blocked: ${guesses.join(',')}`);
+    assert.equal(guesses.at(-1), 429);
+
+    const others = await Promise.all(
+      emails.slice(1).map(async (email) => (await call('POST', '/api/auth/login', { email, password: 'longpassword1' })).status),
+    );
+    assert.deepEqual([...new Set(others)], [200], 'classmates on the same address can still sign in');
+  });
 });

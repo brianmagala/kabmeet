@@ -172,9 +172,9 @@ function escapeCsvCell(value: string | number): string {
 // --- Basic protection: rate limits, one-time admin setup code, security headers ---
 const attempts = new Map<string, { count: number; resetAt: number }>();
 
-function rateLimit(name: string, max: number, windowMs: number) {
+function rateLimit(name: string, max: number, windowMs: number, who: (req: Request) => string = () => '') {
   return (req: Request, res: Response, next: NextFunction) => {
-    const key = `${name}:${req.ip}`;
+    const key = `${name}:${req.ip}:${who(req)}`;
     const now = Date.now();
     const entry = attempts.get(key);
     if (!entry || entry.resetAt < now) {
@@ -327,8 +327,12 @@ async function startServer() {
   app.use(securityHeaders);
   app.use(express.json({ limit: '1mb' }));
   app.use('/api', csrfGuard);
-  app.use('/api/auth/login', rateLimit('login', 10, 15 * 60 * 1000));
-  app.use('/api/auth/register', rateLimit('register', 10, 60 * 60 * 1000));
+  // A class on campus Wi-Fi can share one address, so the limits per address leave room for a full class.
+  // Guessing one person's password still stops after 10 tries.
+  const account = (req: Request) => String(req.body?.email ?? '').trim().toLowerCase().slice(0, 254);
+  app.use('/api/auth/login', rateLimit('login', 300, 15 * 60 * 1000));
+  app.use('/api/auth/login', rateLimit('login-account', 10, 15 * 60 * 1000, account));
+  app.use('/api/auth/register', rateLimit('register', 150, 60 * 60 * 1000));
   app.use('/api/auth/claim-admin', rateLimit('claim', 5, 15 * 60 * 1000));
   // A whole class can share one campus IP, so this limit is generous.
   app.use('/api/sessions/:id/video-token', rateLimit('video-token', 240, 60 * 1000));
