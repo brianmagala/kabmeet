@@ -18,6 +18,7 @@ import { useLoadingStage } from '../hooks/useLoadingStage';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 import { BeaconLoader, TopThread } from './KabmeetLoader';
 import { SignalBars } from './KabmeetMoments';
+import { Logo } from './Logo';
 import { NotificationBell } from './NotificationBell';
 import { PushOptIn } from './PushOptIn';
 import { SiteFooter } from './SiteFooter';
@@ -162,14 +163,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* IndabaX Master Header */}
       <header className="sticky top-0 z-40 w-full border-b border-amber-gold/35 bg-indaba-deep-green text-white">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-3 sm:gap-6 sm:px-6 lg:gap-8 lg:px-8">
-          {/* Clean Brand Wordmark */}
           <button
             type="button"
             onClick={() => navigate('discover', { communitySlug: null })}
-            className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap font-display text-xl font-bold uppercase tracking-[0.06em] text-white transition-opacity duration-150 hover:opacity-90 sm:text-2xl sm:tracking-[0.08em]"
+            aria-label="Kabmeet, home page"
+            className="dark inline-flex h-10 shrink-0 items-center text-white transition-opacity duration-150 hover:opacity-90"
           >
-            <Radio className="h-4 w-4 text-signal-green sm:h-5 sm:w-5" strokeWidth={2} aria-hidden="true" />
-            <span>Kabmeet</span>
+            <Logo className="text-xl sm:text-2xl" />
           </button>
 
           {/* Spaced-Capitals Primary Nav */}

@@ -15,7 +15,7 @@ self.addEventListener('push', (event) => {
       await self.registration.showNotification(title, {
         body: data.body || '',
         icon: '/pwa-192x192.png',
-        badge: '/pwa-192x192.png',
+        badge: '/pwa-badge-96x96.png',
         tag: data.tag || 'kabmeet',
         data: { href: data.href || '/' },
       });

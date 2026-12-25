@@ -1,1 +1,42 @@
-/* The frame of the site: logo, menu, home page, cards. */
+/*
+ * The frame of the site: logo, header, menus, phone bar, command box, messages, home page, session covers.
+ * Colours only from the tokens, so a page tone (html[data-tone]) reaches all of it.
+ */
+:root {
+  --mark-crest: #e08e00;
+  --mark-beak: var(--indaba-deep-green);
+  --mark-eye: var(--indaba-deep-green);
+}
+.dark {
+  --mark-crest: #ffc21f;
+  --mark-beak: var(--accent);
+  --mark-eye: var(--mist);
+}
+
+/* ---- The mark ---- */
+.kab-logo {
+  gap: 0.28em;
+  letter-spacing: 0.035em;
+  line-height: 1;
+}
+.kab-mark-crest {
+  fill: var(--mark-crest);
+}
+.kab-mark-beak {
+  fill: none;
+  stroke: var(--mark-beak);
+  stroke-width: 8.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.kab-mark-play {
+  fill: var(--mark-beak);
+}
+.kab-mark-eye {
+  fill: var(--mark-eye);
+}
+.kab-mark-mono {
+  --mark-crest: currentColor;
+  --mark-beak: currentColor;
+  --mark-eye: currentColor;
+}
