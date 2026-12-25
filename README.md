@@ -170,9 +170,9 @@ Student / Lecturer Browser or Phone (HTTPS / WSS)
 
 If you want to launch the interactive Kabmeet application immediately without Docker:
 
-1. **Install dependencies** (from the repository root):
+1. **Install dependencies** from the repository root, with [Bun](https://bun.sh) (it uses the committed `bun.lock`):
    ```bash
-   npm install
+   bun install
    ```
 2. **Configure environment variables**:
    ```bash
