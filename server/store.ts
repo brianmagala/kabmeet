@@ -3,6 +3,11 @@ import path from 'node:path';
 import type { AppNotification, NotificationPrefs } from '../src/shared/notifications';
 import type { SessionEngagementStats, UserEngagement } from './engagement';
 import type { EventsData } from './events';
+import type { ClassroomsData } from './classrooms';
+import type { ClubsData } from './clubs';
+import type { StreamsData } from './kabstream';
+import type { PaymentsData } from './payments';
+import type { RewardsData } from './rewards';
 import type {
   AttendanceRecord,
   AuthUser,
@@ -86,6 +91,12 @@ export interface KabmeetStoreData {
   notifiedKeys?: Record<string, number>;
   /** Events, hackathon teams, scores and certificates (server/events.ts). Missing in older stores. */
   eventsData?: EventsData;
+  /** One key per part of the server. Missing in older stores. */
+  streams?: StreamsData;
+  classrooms?: ClassroomsData;
+  clubs?: ClubsData;
+  rewards?: RewardsData;
+  payments?: PaymentsData;
 }
 
 const DATA_DIR = process.env.KABMEET_DATA_DIR

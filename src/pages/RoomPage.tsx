@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
+  BookOpen,
   Captions,
+  CircleHelp,
   ExternalLink,
   Hand,
   ImagePlus,
@@ -11,7 +14,6 @@ import {
   MicOff,
   MonitorUp,
   PhoneOff,
-  Send,
   ShieldCheck,
   UserCheck,
   UserMinus,
@@ -28,15 +30,21 @@ import { useSessionRealtime } from '../hooks/useSessionRealtime';
 import { WorkspacePanel } from '../components/WorkspacePanel';
 import { KabmeetLoadingCard } from '../components/KabmeetLoader';
 import { EntryChoice, JoinRequests, SessionDoor } from '../components/SessionEntry';
-import { HopDots, LensLoader, SignalBars } from '../components/KabmeetMoments';
+import { LensLoader, SignalBars } from '../components/KabmeetMoments';
 import {
   FloatingReactionsOverlay,
   ReactionBar,
   useDoubleTapLike,
 } from '../components/EmojiReactions';
+import { ChatPanel } from '../components/chat/ChatPanel';
+import { ClassroomPanel } from '../components/classroom/ClassroomPanel';
+import { PollsPanel } from '../components/session/PollsPanel';
+import { QuestionsPanel } from '../components/session/QuestionsPanel';
 import type { KabSession } from '../types/kabmeet';
 import { useRoomVideo } from '../video/useRoomVideo';
 import { RemoteVideo } from '../video/RemoteVideo';
+
+type SidePanel = 'none' | 'class' | 'chat' | 'questions' | 'polls' | 'workspace' | 'people';
 
 export function RoomPage() {
   const {
@@ -72,8 +80,7 @@ export function RoomPage() {
   const [camOn, setCamOn] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
   const [captionsOn, setCaptionsOn] = useState(false);
-  const [sidePanel, setSidePanel] = useState<'none' | 'chat' | 'workspace' | 'people'>('chat');
-  const [chatInput, setChatInput] = useState('');
+  const [sidePanel, setSidePanel] = useState<SidePanel>('chat');
   const [activeVideoStream, setActiveVideoStream] = useState<MediaStream | null>(null);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [mediaActionOpenTab, setMediaActionOpenTab] = useState(false);
@@ -1088,44 +1095,29 @@ export function RoomPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSidePanel(sidePanel === 'chat' ? 'none' : 'chat')}
-                className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold ${
-                  sidePanel === 'chat'
-                    ? 'bg-indaba-deep-green text-white'
-                    : 'border border-border'
-                }`}
-              >
-                <MessageSquare className="h-4 w-4" />
-                <span>Chat</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSidePanel(sidePanel === 'workspace' ? 'none' : 'workspace')}
-                className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold ${
-                  sidePanel === 'workspace'
-                    ? 'bg-indaba-deep-green text-white'
-                    : 'border border-border'
-                }`}
-              >
-                <LayoutPanelLeft className="h-4 w-4" />
-                <span>Work</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSidePanel(sidePanel === 'people' ? 'none' : 'people')}
-                className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold ${
-                  sidePanel === 'people'
-                    ? 'bg-indaba-deep-green text-white'
-                    : 'border border-border'
-                }`}
-              >
-                <Users className="h-4 w-4" />
-                <span>People</span>
-              </button>
+              {(
+                [
+                  ...(session.classroom ? [{ key: 'class', label: 'Class', icon: BookOpen } as const] : []),
+                  { key: 'chat', label: 'Chat', icon: MessageSquare },
+                  { key: 'questions', label: 'Q&A', icon: CircleHelp },
+                  { key: 'polls', label: 'Polls', icon: BarChart3 },
+                  { key: 'workspace', label: 'Work', icon: LayoutPanelLeft },
+                  { key: 'people', label: 'People', icon: Users },
+                ] as const
+              ).map(({ key, label, icon: Icon }) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={sidePanel === key}
+                  onClick={() => setSidePanel(sidePanel === key ? 'none' : key)}
+                  className={`inline-flex h-10 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold ${
+                    sidePanel === key ? 'bg-indaba-deep-green text-white' : 'border border-border'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  <span>{label}</span>
+                </button>
+              ))}
 
               <button
                 type="button"
@@ -1143,58 +1135,23 @@ export function RoomPage() {
         {sidePanel !== 'none' && (
           <aside className="flex h-[540px] flex-col rounded-xl border border-border bg-surface p-4 lg:col-span-4">
             {sidePanel === 'chat' && (
-              <>
-                <h2 className="mb-3 font-display text-lg font-semibold uppercase">Room chat</h2>
-                <div className="flex-1 space-y-2 overflow-y-auto">
-                  {(state?.messages ?? []).map((m) => (
-                    <div
-                      key={m.id}
-                      className="rounded-xl border border-border/70 bg-background p-2.5 text-xs"
-                    >
-                      <span className="font-semibold">{m.userName}</span>
-                      <p className="mt-1 text-foreground/90">{m.text}</p>
-                    </div>
-                  ))}
-                </div>
-                {(!connected || sendingChat || queuedCount > 0) && (
-                  <div className="mt-3">
-                    <HopDots
-                      label={
-                        !connected
-                          ? queuedCount > 0
-                            ? `You are offline. ${queuedCount} message${queuedCount > 1 ? 's' : ''} will send when you are back.`
-                            : 'Connecting to chat. Messages will send when you are back.'
-                          : 'Sending to chat'
-                      }
-                    />
-                  </div>
-                )}
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!chatInput.trim()) return;
-                    emit('chat:send', { text: chatInput.trim() });
-                    setChatInput('');
-                  }}
-                  className="mt-3 flex gap-2"
-                >
-                  <input
-                    type="text"
-                    disabled={Boolean(state?.chatLocked && !isStaff)}
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    placeholder={state?.chatLocked && !isStaff ? 'Chat locked' : 'Message room...'}
-                    className="h-10 flex-1 rounded-full border border-border bg-background px-3.5 text-xs"
-                  />
-                  <button
-                    type="submit"
-                    aria-label="Send message"
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-signal-green text-night-forest"
-                  >
-                    <Send className="h-4 w-4" />
-                  </button>
-                </form>
-              </>
+              <ChatPanel
+                variant="room"
+                state={state}
+                connected={connected}
+                queuedCount={queuedCount}
+                sendingChat={sendingChat}
+                emit={emit}
+                isStaff={isStaff}
+              />
+            )}
+
+            {sidePanel === 'questions' && <QuestionsPanel state={state} emit={emit} isStaff={isStaff} />}
+
+            {sidePanel === 'polls' && <PollsPanel state={state} emit={emit} isStaff={isStaff} />}
+
+            {sidePanel === 'class' && session?.classroom && (
+              <ClassroomPanel session={session} state={state} emit={emit} isStaff={isStaff} />
             )}
 
             {sidePanel === 'workspace' && state && (

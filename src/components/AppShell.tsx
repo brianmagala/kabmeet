@@ -122,10 +122,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const navLinks: Array<{ key: AppRoute; label: string; visible: boolean }> = [
     { key: 'discover', label: 'Discover', visible: true },
-    { key: 'communities', label: 'Communities', visible: true },
-    { key: 'events', label: 'Events', visible: true },
+    { key: 'kabstream', label: 'Kabstream', visible: true },
     { key: 'classes', label: 'Classes', visible: role !== 'VISITOR' },
-    { key: 'leaderboard', label: 'Leaderboard', visible: role !== 'VISITOR' },
+    { key: 'communities', label: 'Clubs', visible: true },
+    { key: 'events', label: 'Events', visible: true },
+    { key: 'streaks', label: 'Streaks', visible: role !== 'VISITOR' },
     {
       key: 'host-panel',
       label: 'Host Panel',
@@ -138,10 +139,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const mobileTabs: Array<{ key: AppRoute; label: string; icon: typeof Radio }> = [
     { key: 'discover', label: 'Discover', icon: Radio },
+    { key: 'kabstream', label: 'Stream', icon: Play },
+    { key: 'classes', label: 'Classes', icon: CalendarDays },
     { key: 'communities', label: 'Clubs', icon: Users },
     { key: 'events', label: 'Events', icon: Trophy },
-    { key: 'classes', label: 'Classes', icon: CalendarDays },
-    { key: 'watch', label: 'Watch', icon: Play },
   ];
 
   const showSlowBanner =

@@ -40,9 +40,11 @@ interface KabmeetContextValue {
   activeCommunitySlug: string | null;
   /** The event shown on the 'event' screen (its slug). */
   activeEventSlug: string | null;
+  /** The part of a page that has parts of its own (/kabstream/:section, /classes/:section), or null. */
+  section: string | null;
   navigate: (
     route: AppRoute,
-    opts?: { sessionId?: string; communitySlug?: string | null; eventSlug?: string | null; replace?: boolean },
+    opts?: { sessionId?: string; communitySlug?: string | null; eventSlug?: string | null; section?: string | null; replace?: boolean },
   ) => void;
 
   user: AuthUser | null;
@@ -116,6 +118,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
   const [activeSessionId, setActiveSessionId] = useState<string>(initial?.sessionId ?? DEFAULT_SESSION_ID);
   const [activeCommunitySlug, setActiveCommunitySlug] = useState<string | null>(initial?.communitySlug ?? null);
   const [activeEventSlug, setActiveEventSlug] = useState<string | null>(initial?.eventSlug ?? null);
+  const [section, setSection] = useState<string | null>(initial?.section ?? null);
 
   // Where to go after sign-in when a signed-out person opened a link that needs an account.
   const returnToRef = useRef<string | null>(null);
@@ -354,17 +357,18 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
   const navigate = useCallback(
     (
       nextRoute: AppRoute,
-      opts?: { sessionId?: string; communitySlug?: string | null; eventSlug?: string | null; replace?: boolean },
+      opts?: { sessionId?: string; communitySlug?: string | null; eventSlug?: string | null; section?: string | null; replace?: boolean },
     ) => {
       const sessionId = opts?.sessionId ?? activeSessionIdRef.current;
       const communitySlug = opts && 'communitySlug' in opts ? (opts.communitySlug ?? null) : undefined;
       if (opts?.sessionId) setActiveSessionId(opts.sessionId);
       if (communitySlug !== undefined) setActiveCommunitySlug(communitySlug);
       if (opts && 'eventSlug' in opts) setActiveEventSlug(opts.eventSlug ?? null);
+      setSection(opts?.section ?? null);
       showNavigating();
       setRoute(nextRoute);
       const eventSlug = opts && 'eventSlug' in opts ? (opts.eventSlug ?? null) : activeEventSlugRef.current;
-      const path = buildPath(nextRoute, { sessionId, communitySlug: communitySlug ?? null, eventSlug });
+      const path = buildPath(nextRoute, { sessionId, communitySlug: communitySlug ?? null, eventSlug, section: opts?.section ?? null });
       if (path !== window.location.pathname) {
         window.history[opts?.replace ? 'replaceState' : 'pushState'](null, '', path);
       }
@@ -386,6 +390,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
       if (parsed.sessionId) setActiveSessionId(parsed.sessionId);
       setActiveCommunitySlug(parsed.communitySlug ?? null);
       setActiveEventSlug(parsed.eventSlug ?? null);
+      setSection(parsed.section ?? null);
       showNavigating();
       setRoute(parsed.route);
       if (mode === 'replace' && pathname !== window.location.pathname) {
@@ -536,6 +541,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
       activeSessionId,
       activeCommunitySlug,
       activeEventSlug,
+      section,
       navigate,
       user,
       role: user?.role ?? 'VISITOR',
@@ -571,6 +577,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
       activeSessionId,
       activeCommunitySlug,
       activeEventSlug,
+      section,
       navigate,
       user,
       allowedRoutes,

@@ -36,7 +36,12 @@ import {
   vapidPublicKey,
 } from './server/notifications';
 import { NOTIFICATION_KINDS } from './src/shared/notifications';
+import { registerClassroomRoutes } from './server/classrooms';
+import { registerClubRoutes } from './server/clubs';
 import { registerEventRoutes } from './server/events';
+import { registerKabstreamRoutes } from './server/kabstream';
+import { registerPaymentRoutes } from './server/payments';
+import { registerRewardRoutes } from './server/rewards';
 import {
   clearSessionCookies,
   csrfGuard,
@@ -44,6 +49,7 @@ import {
   sessionTokenFromCookies,
   setSessionCookies,
 } from './server/session-cookie';
+import type { RouteDeps } from './server/deps';
 import { store, type StoredUser } from './server/store';
 import { getVideoProvider } from './server/video';
 import {
@@ -1241,13 +1247,21 @@ async function startServer() {
   });
 
   // --- Task 16: events, hackathon and certificates (server/events.ts) ---
-  registerEventRoutes({
+  const deps: RouteDeps = {
     app,
     requireAuth,
     requireRoles,
     optionalUser: (req) => resolveAuthUser(req)?.user ?? null,
     rateLimit,
-  });
+  };
+  registerEventRoutes(deps);
+
+  // --- One file each in server/ ---
+  registerKabstreamRoutes(deps);
+  registerClassroomRoutes(deps);
+  registerClubRoutes(deps);
+  registerRewardRoutes(deps);
+  registerPaymentRoutes(deps);
 
   // --- Task 14: engagement (badges, streaks, leaderboard, host stats) ---
   app.get('/api/engagement/me', requireAuth, (req: AuthedRequest, res) => {

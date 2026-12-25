@@ -1,3 +1,6 @@
+import type { ClassroomDetails } from '../shared/classrooms';
+import type { StreamDetails } from '../shared/kabstream';
+
 export type UserRole =
   | 'VISITOR'
   | 'MEMBER'
@@ -86,6 +89,10 @@ export interface KabSession {
   hasRecording?: boolean;
   isInteractive?: boolean;
   hasQa?: boolean;
+  /** Only for Kabstream streams (server/kabstream.ts). */
+  stream?: StreamDetails;
+  /** Only for classrooms that stay open (server/classrooms.ts). */
+  classroom?: ClassroomDetails;
 }
 
 export interface ChatMessage {
@@ -96,6 +103,11 @@ export interface ChatMessage {
   userRole: UserRole;
   text: string;
   stickerId?: string;
+  gifId?: string;
+  /** The message this one answers, as it was at that moment. */
+  replyTo?: { id: string; userName: string; text: string };
+  /** Bytes the sender spent to highlight the message (server/rewards.ts). */
+  cheer?: number;
   pinned?: boolean;
   upvotes: number;
   createdAt: string;
