@@ -9,6 +9,7 @@ export interface StartChoices {
   screen: boolean;
   cameraId?: string;
   microphoneId?: string;
+  speakerId?: string;
 }
 
 const key = (sessionId: string) => `kabmeet-start:${sessionId}`;
