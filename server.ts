@@ -212,7 +212,9 @@ function getAdminSetupCode(): string {
  * Default is the club site. Each entry must be an origin such as https://ai.kab.ac.ug (no path).
  */
 function parseEmbedOrigins(raw: string | undefined): string[] {
-  const list = (raw ?? 'https://ai.kab.ac.ug').split(/[\s,]+/).filter(Boolean);
+  const inAiStudio = Boolean(process.env.APPLET_ID) || /^https:\/\/ais-(dev|pre)-/i.test(process.env.APP_URL ?? '');
+  const fallback = inAiStudio ? 'https://ai.kab.ac.ug https://aistudio.google.com' : 'https://ai.kab.ac.ug';
+  const list = (raw ?? fallback).split(/[\s,]+/).filter(Boolean);
   const origins: string[] = [];
   for (const item of list) {
     try {
@@ -267,6 +269,7 @@ const createSessionSchema = z.object({
     .enum(['ML_AI', 'CODING_JAM', 'CLOUD_INFRA', 'COMMUNITY_TALK', 'CLASS_SEMINAR'])
     .optional(),
   startNow: z.boolean().default(false),
+  requireApproval: z.boolean().default(true),
   scheduledAt: z.string().optional(),
 });
 
@@ -664,6 +667,7 @@ async function startServer() {
           ...s,
           hostAvatarUrl: hostUser?.avatarUrl ?? null,
           attendeeCount,
+          requireApproval: s.requireApproval !== false,
           hasRecording: Boolean(s.hasRecording || s.status === 'REPLAY' || s.replayDurationSec),
           isInteractive: Boolean(s.isInteractive || s.mode === 'ROOM' || s.mode === 'CLASS'),
           hasQa: Boolean(s.hasQa || qaCount > 0),
@@ -701,6 +705,7 @@ async function startServer() {
             : session.status === 'UPCOMING'
               ? reminderCount
               : session.peakViewers,
+        requireApproval: session.requireApproval !== false,
         hasRecording: Boolean(
           session.hasRecording || session.status === 'REPLAY' || session.replayDurationSec,
         ),
@@ -755,6 +760,7 @@ async function startServer() {
         viewerCount: 0,
         peakViewers: 0,
         isPrivateClass: false,
+        requireApproval: parsed.data.requireApproval,
         courseCode: null,
         allowedStudents: [],
       };
@@ -889,6 +895,27 @@ async function startServer() {
       }
       store.save();
       broadcastToSession(id, 'session:status', { status: nextStatus });
+      res.json({ session });
+    },
+  );
+
+  app.patch(
+    '/api/sessions/:id/admission',
+    requireRoles('HOST', 'LECTURER', 'ADMIN'),
+    (req: AuthedRequest, res) => {
+      const id = String(req.params.id);
+      const session = store.state.sessions.find((s) => s.id === id);
+      if (!session) {
+        res.status(404).json({ message: 'Session not found.' });
+        return;
+      }
+      if (req.authUser!.role !== 'ADMIN' && session.hostId !== req.authUser!.id) {
+        res.status(403).json({ message: 'Only the session organizer or an admin can change admission rules.' });
+        return;
+      }
+      session.requireApproval = Boolean(req.body?.requireApproval);
+      store.save();
+      broadcastToSession(id, 'room:approval_updated', { requireApproval: session.requireApproval });
       res.json({ session });
     },
   );
@@ -1137,7 +1164,6 @@ async function startServer() {
     store.save();
     res.json({ engagement: getSummary(req.authUser!) });
   });
-
 
   // --- Task 13: notifications (bell + Web Push) ---
   app.get('/api/notifications', requireAuth, (req: AuthedRequest, res) => {

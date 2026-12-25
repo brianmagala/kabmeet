@@ -114,6 +114,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
   const [activeSessionId, setActiveSessionId] = useState<string>(initial?.sessionId ?? DEFAULT_SESSION_ID);
   const [activeCommunitySlug, setActiveCommunitySlug] = useState<string | null>(initial?.communitySlug ?? null);
   const [activeEventSlug, setActiveEventSlug] = useState<string | null>(initial?.eventSlug ?? null);
+
   // Where to go after sign-in when a signed-out person opened a link that needs an account.
   const returnToRef = useRef<string | null>(null);
 
@@ -198,7 +199,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
       setPendingRequests((c) => c + 1);
       const slowTimer = window.setTimeout(() => {
         setIsSlowRequest(true);
-      }, 650);
+      }, 3000);
 
       try {
         const headers = new Headers(init.headers);
@@ -213,15 +214,13 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
         const res = await fetch(url, { ...init, headers, credentials: 'same-origin' });
         if (!res.ok) {
           let message = 'Something went wrong. Please try again.';
-          let code: string | undefined;
           try {
-            const data = (await res.json()) as { message?: string; code?: string };
+            const data = (await res.json()) as { message?: string };
             if (data.message) message = data.message;
-            code = data.code;
           } catch {
             // Use fallback
           }
-          throw Object.assign(new Error(message), { status: res.status, code });
+          throw new Error(message);
         }
         return (await res.json()) as T;
       } finally {
@@ -303,6 +302,10 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
       root.classList.remove('dark');
     }
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.dataset.dataSaver = dataSaver ? 'true' : 'false';
+  }, [dataSaver]);
 
   const toggleTheme = useCallback(() => {
     setExplicitTheme(true);

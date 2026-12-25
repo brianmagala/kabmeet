@@ -6,12 +6,14 @@ import {
   CircleHelp,
   Flag,
   LayoutPanelLeft,
+  Lock,
   MessageSquare,
   Pause,
   Pin,
   Play,
   Radio,
   Send,
+  ShieldCheck,
   Sticker,
   ThumbsUp,
   Trash2,
@@ -21,7 +23,7 @@ import { useKabmeet } from '../context/KabmeetContext';
 import { useSessionRealtime } from '../hooks/useSessionRealtime';
 import { WorkspacePanel } from '../components/WorkspacePanel';
 import { KabmeetLoadingCard } from '../components/KabmeetLoader';
-import { HopDots, SignalBars } from '../components/KabmeetMoments';
+import { HopDots, PillPulseButton, SignalBars, ThreadLoader } from '../components/KabmeetMoments';
 import {
   FloatingReactionsOverlay,
   ReactionBar,
@@ -31,7 +33,6 @@ import { Emoji } from '../components/Emoji';
 import { MOMENTS } from '../lib/microcopy';
 import { STICKERS, getSticker, stickerUrl } from '../shared/stickers';
 import type { Community, KabSession, UserRole } from '../types/kabmeet';
-
 
 function roleBadgeStyle(role: UserRole): string {
   switch (role) {
@@ -64,8 +65,19 @@ export function WatchPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const { connected, accessDenied, state, hearts, emit, triggerReaction } =
-    useSessionRealtime(activeSessionId);
+  const {
+    connected,
+    queuedCount,
+    sendingChat,
+    accessDenied,
+    declinedMessage,
+    clearDeclined,
+    clientId,
+    state,
+    hearts,
+    emit,
+    triggerReaction,
+  } = useSessionRealtime(activeSessionId);
 
   const [rightTab, setRightTab] = useState<'chat' | 'qa' | 'polls' | 'workspace'>('chat');
   const [chatMode, setChatMode] = useState<'live' | 'top'>('live');
@@ -82,9 +94,13 @@ export function WatchPage() {
 
   const [reportOpen, setReportOpen] = useState(false);
   const [reportReason, setReportReason] = useState('');
+  const [followingBusy, setFollowingBusy] = useState(false);
+  const [reporting, setReporting] = useState(false);
 
-  const isStaff =
-    role === 'HOST' || role === 'MODERATOR' || role === 'LECTURER' || role === 'ADMIN';
+  const isOrganizer = Boolean(
+    user && session && (role === 'ADMIN' || session.hostId === user.id),
+  );
+  const isStaff = isOrganizer;
   const canParticipate = role !== 'VISITOR';
 
   const sendReaction = useCallback(
@@ -124,6 +140,13 @@ export function WatchPage() {
     loadSession();
   }, [loadSession]);
 
+  // Register organizer automatically on the session channel so pending viewers can see them online
+  useEffect(() => {
+    if (connected && user && session && (role === 'ADMIN' || session.hostId === user.id)) {
+      emit('room:join', { micOn: false, camOn: false, requireWaitingRoom: false });
+    }
+  }, [connected, user, session, role, emit]);
+
   // Replay playback timer for REPLAY sessions
   useEffect(() => {
     if (!replayPlaying || session?.status !== 'REPLAY') return;
@@ -159,13 +182,24 @@ export function WatchPage() {
     return state.messages.find((m) => m.id === state.pinnedMessageId) ?? null;
   }, [state?.messages, state?.pinnedMessageId]);
 
+  const myParticipant = useMemo(() => {
+    if (!state || !clientId) return null;
+    return state.participants.find((p) => p.clientId === clientId) ?? null;
+  }, [state, clientId]);
+
+  const amWaiting = useMemo(() => {
+    if (!state || !clientId) return false;
+    return state.waitingRoom.some((w) => w.clientId === clientId);
+  }, [state, clientId]);
+
   const handleFollowCommunity = async () => {
-    if (!community) return;
+    if (!community || followingBusy) return;
     if (!user) {
       pushToast('Sign in to follow communities.', 'info');
       navigate('auth');
       return;
     }
+    setFollowingBusy(true);
     try {
       const res = await apiFetch<{ isFollowing: boolean; memberCount: number }>(
         `/api/communities/${community.slug}/follow`,
@@ -180,6 +214,8 @@ export function WatchPage() {
       pushToast(res.isFollowing ? `Following ${community.name}.` : 'Unfollowed.', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not update follow.', 'error');
+    } finally {
+      setFollowingBusy(false);
     }
   };
 
@@ -232,7 +268,8 @@ export function WatchPage() {
 
   const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!session || !reportReason.trim()) return;
+    if (!session || !reportReason.trim() || reporting) return;
+    setReporting(true);
     try {
       await apiFetch('/api/reports', {
         method: 'POST',
@@ -243,6 +280,8 @@ export function WatchPage() {
       pushToast('Report sent to moderators and admins.', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not submit report.', 'error');
+    } finally {
+      setReporting(false);
     }
   };
 
@@ -288,11 +327,217 @@ export function WatchPage() {
     );
   }
 
+  const approvalRequired =
+    session.status === 'LIVE' &&
+    !state?.endedForAll &&
+    !session.isPrivateClass &&
+    (state?.requireApproval ?? session.requireApproval ?? true);
+
+  if (approvalRequired && !isOrganizer && !myParticipant) {
+    if (!user) {
+      return (
+        <div className="mx-auto max-w-lg px-4 py-14 text-center">
+          <div className="rounded-xl border border-border bg-surface p-6 shadow-sm sm:p-8">
+            <Lock className="mx-auto h-9 w-9 text-amber-gold" strokeWidth={2} />
+            <h1 className="mt-4 font-display text-2xl font-bold uppercase">Permission required</h1>
+            <p className="mt-2 text-sm text-muted">
+              The organizer (<strong>{session.hostName}</strong>) decides who can view{' '}
+              <strong>{session.title}</strong>. Sign in to ask permission first.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => navigate('auth')}
+                className="inline-flex h-10 items-center justify-center rounded-full bg-signal-green px-6 text-xs font-semibold text-night-forest"
+              >
+                Sign in to ask permission
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('discover')}
+                className="inline-flex h-10 items-center justify-center rounded-full border border-border px-5 text-xs font-medium text-foreground hover:bg-background"
+              >
+                Back to Discover
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (declinedMessage) {
+      return (
+        <div className="mx-auto max-w-lg px-4 py-14 text-center">
+          <div className="rounded-xl border border-live-red/40 bg-surface p-6 shadow-sm sm:p-8">
+            <ShieldCheck className="mx-auto h-9 w-9 text-live-red" strokeWidth={2} />
+            <h1 className="mt-4 font-display text-2xl font-bold uppercase text-live-red">
+              Request not accepted
+            </h1>
+            <p className="mt-2 text-sm text-muted">
+              {declinedMessage} Only the organizer (<strong>{session.hostName}</strong>) can accept
+              viewers into this session.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  clearDeclined();
+                  emit('room:join', {
+                    micOn: false,
+                    camOn: false,
+                    requireWaitingRoom: true,
+                    forceRequest: true,
+                  });
+                }}
+                className="inline-flex h-10 items-center justify-center rounded-full bg-signal-green px-5 text-xs font-semibold text-night-forest"
+              >
+                Ask permission again
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('discover')}
+                className="inline-flex h-10 items-center justify-center rounded-full border border-border px-5 text-xs font-medium text-foreground hover:bg-background"
+              >
+                Back to Discover
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const hostInRoom = (state?.participants ?? []).some(
+      (p) => p.userId === session.hostId || p.role === 'ADMIN',
+    );
+    return (
+      <div className="mx-auto max-w-lg px-4 py-14 text-center">
+        <div className="rounded-xl border border-border bg-surface p-6 shadow-sm sm:p-8">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <SignalBars
+              level={!connected ? 'reconnecting' : hostInRoom ? 'strong' : 'weak'}
+              label={!connected ? 'Reconnecting' : hostInRoom ? 'Organizer online' : 'Organizer not live yet'}
+            />
+            <span className="rounded-full bg-background px-2.5 py-1 font-mono text-[11px] uppercase tracking-wider text-muted">
+              {(state?.waitingRoom ?? []).length} waiting
+            </span>
+          </div>
+          <ThreadLoader fromLabel="YOU" toLabel="HOST" className="mx-auto max-w-sm py-2" />
+          <h1 className="mt-4 font-display text-2xl font-bold uppercase">
+            {amWaiting ? 'Waiting for organizer permission' : 'Ask organizer permission to view'}
+          </h1>
+          <p className="mt-2 text-sm text-muted">
+            {amWaiting ? (
+              <>
+                You asked <strong>{session.hostName}</strong> for permission to view{' '}
+                <strong>{session.title}</strong>. Once they accept you, the stream and chat will
+                open automatically.
+              </>
+            ) : (
+              <>
+                The organizer (<strong>{session.hostName}</strong>) requires viewers to seek
+                permission first before watching <strong>{session.title}</strong>.
+              </>
+            )}
+          </p>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+            {!amWaiting && (
+              <button
+                type="button"
+                onClick={() =>
+                  emit('room:join', {
+                    micOn: false,
+                    camOn: false,
+                    requireWaitingRoom: true,
+                  })
+                }
+                className="inline-flex h-10 items-center justify-center rounded-full bg-signal-green px-6 text-xs font-semibold text-night-forest transition-transform hover:brightness-95 active:scale-[0.98]"
+              >
+                Ask {session.hostName} for permission
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigate('discover')}
+              className="inline-flex h-10 items-center justify-center rounded-full border border-border px-5 text-xs font-medium text-foreground hover:bg-background"
+            >
+              Back to Discover
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const viewerCount = state?.viewerCount ?? session.viewerCount;
+  const waitingRoom = state?.waitingRoom ?? [];
   const latestCaption = state?.captions[state.captions.length - 1];
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+      {isOrganizer && !session.isPrivateClass && (
+        <div className="mb-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3 text-xs">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-kab-blue dark:text-signal-green" />
+              <span className="font-semibold">
+                Organizer admission:{' '}
+                {approvalRequired ? 'Viewers seek permission first' : 'Open to all viewers'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => emit('room:set_approval', { requireApproval: !approvalRequired })}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold transition-colors ${
+                approvalRequired
+                  ? 'border-amber-gold/60 bg-amber-gold/15 text-amber-gold'
+                  : 'border-border text-muted hover:text-foreground'
+              }`}
+            >
+              <Lock className="h-3 w-3" />
+              <span>{approvalRequired ? 'Permission required: ON' : 'Permission required: OFF'}</span>
+            </button>
+          </div>
+
+          {waitingRoom.length > 0 && (
+            <div
+              role="region"
+              aria-label="Viewer permission requests"
+              className="rounded-xl border border-sun-yellow/60 bg-surface px-4 py-3 shadow-sm"
+            >
+              <p className="font-display text-sm font-bold uppercase tracking-wide text-sun-yellow">
+                Viewers seeking permission ({waitingRoom.length})
+              </p>
+              <div className="mt-2.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {waitingRoom.map((g) => (
+                  <div
+                    key={g.clientId}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs"
+                  >
+                    <span className="truncate font-medium">{g.fullName}</span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => emit('room:admit_guest', { clientId: g.clientId })}
+                        className="rounded-full bg-signal-green px-3 py-1 text-[11px] font-semibold text-night-forest"
+                      >
+                        Accept
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => emit('room:deny_guest', { clientId: g.clientId })}
+                        className="rounded-full border border-live-red/50 px-2.5 py-1 text-[11px] font-semibold text-live-red hover:bg-live-red/10"
+                      >
+                        Do not accept
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Video Stage + Details */}
         <div className="space-y-5 lg:col-span-8">
@@ -328,11 +573,12 @@ export function WatchPage() {
                     <span>Replay</span>
                   </span>
                 )}
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-night-forest/80 px-3 py-1 font-mono text-xs tabular-nums text-white">
+                <span className="inline-flex items-center gap-2 rounded-full bg-night-forest/85 px-3 py-1 font-mono text-xs tabular-nums text-white">
                   <SignalBars
                     level={!connected ? 'reconnecting' : isSlowNetwork ? 'weak' : 'strong'}
-                    label={!connected ? 'Reconnecting' : isSlowNetwork ? 'Weak signal' : 'Synced'}
+                    label={!connected ? 'Reconnecting' : isSlowNetwork ? 'Weak' : 'Strong'}
                   />
+                  <span aria-hidden="true" className="opacity-45">·</span>
                   <span>{viewerCount} watching</span>
                 </span>
                 {dataSaver && (
@@ -459,17 +705,19 @@ export function WatchPage() {
 
               <div className="flex shrink-0 items-center gap-2">
                 {community && (
-                  <button
+                  <PillPulseButton
                     type="button"
                     onClick={handleFollowCommunity}
-                    className={`h-10 whitespace-nowrap rounded-full px-5 text-xs font-semibold uppercase tracking-wider ${
+                    busy={followingBusy}
+                    busyLabel="Updating..."
+                    className={`h-10 rounded-full px-5 text-xs font-semibold uppercase tracking-wider ${
                       community.isFollowing
                         ? 'bg-sun-yellow text-night-forest'
                         : 'bg-signal-green text-night-forest'
                     }`}
                   >
                     {community.isFollowing ? 'Following' : 'Follow'}
-                  </button>
+                  </PillPulseButton>
                 )}
                 <button
                   type="button"
@@ -649,7 +897,11 @@ export function WatchPage() {
 
                 {/* Sticker Tray */}
                 {stickerTrayOpen && (
-                  <div role="group" aria-label="Stickers" className="mt-2 grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-background p-2 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4">
+                  <div
+                    role="group"
+                    aria-label="Stickers"
+                    className="mt-2 grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-background p-2 sm:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4"
+                  >
                     {STICKERS.map((st) => (
                       <button
                         key={st.id}
@@ -659,16 +911,31 @@ export function WatchPage() {
                         aria-label={`Send sticker: ${st.label}`}
                         className="rounded-xl p-0.5 transition-transform duration-150 active:scale-95 [@media(hover:hover)]:hover:scale-105 focus-visible:outline focus-visible:outline-2 focus-visible:outline-kab-blue"
                       >
-                        <img src={stickerUrl(st.id)} alt="" width={72} height={72} loading="lazy" className="mx-auto h-[72px] w-[72px]" />
+                        <img
+                          src={stickerUrl(st.id)}
+                          alt=""
+                          width={72}
+                          height={72}
+                          loading="lazy"
+                          className="mx-auto h-[72px] w-[72px]"
+                        />
                       </button>
                     ))}
                   </div>
                 )}
 
                 {/* Chat Composer */}
-                {!connected && (
+                {(!connected || sendingChat || queuedCount > 0) && (
                   <div className="mt-2.5">
-                    <HopDots label="Connecting to chat. Messages will send when it is ready." />
+                    <HopDots
+                      label={
+                        !connected
+                          ? queuedCount > 0
+                            ? `You are offline. ${queuedCount} message${queuedCount > 1 ? 's' : ''} will send when you are back.`
+                            : 'Connecting to chat. Messages will send when you are back.'
+                          : 'Sending to chat'
+                      }
+                    />
                   </div>
                 )}
                 <form onSubmit={handleSendChat} className="mt-2.5 flex items-center gap-1.5">
@@ -919,12 +1186,14 @@ export function WatchPage() {
                 >
                   Cancel
                 </button>
-                <button
+                <PillPulseButton
                   type="submit"
+                  busy={reporting}
+                  busyLabel="Sending..."
                   className="h-9 rounded-full bg-live-red px-4 text-xs font-semibold text-white"
                 >
                   Submit report
-                </button>
+                </PillPulseButton>
               </div>
             </form>
           </div>

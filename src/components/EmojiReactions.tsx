@@ -27,16 +27,13 @@ export function useDoubleTapLike(onLike: (xPercent: number, yPercent: number) =>
     (clientX: number, clientY: number, container: HTMLElement) => {
       const rect = container.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-
       const xPercent = Math.max(8, Math.min(92, ((clientX - rect.left) / rect.width) * 100));
       const yPercent = Math.max(12, Math.min(88, ((clientY - rect.top) / rect.height) * 100));
       const id = `tap-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-
       setTapBursts((prev) => [...prev.slice(-10), { id, xPercent, yPercent, emoji: '❤️' }]);
       window.setTimeout(() => {
         setTapBursts((prev) => prev.filter((b) => b.id !== id));
       }, 980);
-
       onLike(xPercent, yPercent);
     },
     [onLike],
@@ -57,7 +54,6 @@ export function useDoubleTapLike(onLike: (xPercent: number, yPercent: number) =>
       if (!touch) return;
       const now = Date.now();
       const prev = lastTapRef.current;
-
       if (
         prev &&
         now - prev.time < 320 &&
@@ -249,7 +245,6 @@ export function ReactionBar({
             </button>
           </>
         )}
-
         {collapsible && (
           <button
             type="button"

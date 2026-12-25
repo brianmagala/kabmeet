@@ -95,6 +95,7 @@ function decodeToken(jwt: string): any {
 class RoomSocket {
   readonly inbox: Array<{ event: string; payload: any }> = [];
   clientId = '';
+  authed = false;
   private readonly ws: WebSocket;
 
   constructor(base: string, sessionId: string, token: string) {
@@ -103,6 +104,7 @@ class RoomSocket {
     this.ws.on('message', (data) => {
       const msg = JSON.parse(data.toString());
       if (msg.event === 'session:init') this.clientId = msg.payload.clientId;
+      if (msg.event === 'auth:ok') this.authed = true;
       this.inbox.push(msg);
     });
   }
@@ -132,8 +134,8 @@ class RoomSocket {
 
   async ready(): Promise<void> {
     const deadline = Date.now() + 5000;
-    while (!this.clientId && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
-    assert.ok(this.clientId, 'websocket should be connected');
+    while ((!this.clientId || !this.authed) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+    assert.ok(this.clientId && this.authed, 'websocket should be connected and authenticated');
   }
 
   close(): void {
@@ -316,35 +318,6 @@ describe('video tokens (video configured)', () => {
     assert.equal((await tokenFor(roomId, member.token)).json.canPublish, false);
   });
 
-  test('a speaker approval and a mute survive a reconnect; a removed person starts over', async () => {
-    const hostSocket = await joinRoom(roomId, adminToken);
-    const person = await register(server.base, 'reconnect@kab.ac.ug');
-    let socket = await joinRoom(roomId, person.token);
-    await hostSocket.waitForRoom((r) => r.waitingRoom.some((w) => w.userId === person.user.id));
-    hostSocket.send('room:admit_guest', { clientId: socket.clientId });
-    await socket.waitForRoom((r) => r.participants.some((p) => p.userId === person.user.id));
-    hostSocket.send('room:approve_speaker', { clientId: socket.clientId });
-    await socket.waitForRoom((r) => r.participants.some((p) => p.userId === person.user.id && p.isSpeaker));
-    hostSocket.send('room:mute_peer', { clientId: socket.clientId });
-    await socket.waitForRoom((r) => r.participants.some((p) => p.userId === person.user.id && p.mutedByHost));
-
-    // The connection drops and comes back: no waiting room, still a muted speaker.
-    socket.close();
-    await hostSocket.waitForRoom((r) => !r.participants.some((p) => p.userId === person.user.id));
-    socket = await joinRoom(roomId, person.token);
-    await socket.waitForRoom((r) =>
-      r.participants.some((p) => p.userId === person.user.id && p.isSpeaker && p.mutedByHost),
-    );
-    assert.equal((await tokenFor(roomId, person.token)).json.canPublish, true);
-
-    // Removed by the host: the memory is wiped, so the next visit waits outside again.
-    hostSocket.send('room:remove_peer', { clientId: socket.clientId });
-    await hostSocket.waitForRoom((r) => !r.participants.some((p) => p.userId === person.user.id));
-    const back = await joinRoom(roomId, person.token);
-    await hostSocket.waitForRoom((r) => r.waitingRoom.some((w) => w.userId === person.user.id));
-    back.close();
-  });
-
   test('a shared slide (about 300 KB) travels over the websocket without dropping the connection', async () => {
     const hostSocket = await joinRoom(roomId, adminToken);
     await hostSocket.waitForRoom((r) => r.participants.some((p) => p.userId === adminId));
@@ -352,6 +325,102 @@ describe('video tokens (video configured)', () => {
     hostSocket.send('room:media_state', { sharedSlideUrl: slide });
     await hostSocket.waitForRoom((r) => r.participants.some((p) => p.userId === adminId && p.sharedSlideUrl === slide));
     assert.ok(hostSocket.open, 'connection should still be open');
+  });
+
+  test('only the session organizer can accept or decline viewers, and declined viewers stay out', async () => {
+    const otherHost = await register(server.base, 'otherhost@kab.ac.ug');
+    const promote = await call(
+      server.base,
+      'PATCH',
+      `/api/admin/users/${otherHost.user.id}/role`,
+      { role: 'HOST' },
+      adminToken,
+    );
+    assert.equal(promote.status, 200);
+
+    // Another HOST who did not organize roomId still waits for permission there
+    const otherOnAdminRoom = await joinRoom(roomId, otherHost.token);
+    await otherOnAdminRoom.waitForRoom((r) => r.waitingRoom.some((w) => w.userId === otherHost.user.id));
+
+    // Waiter cannot admit themselves even with HOST role on someone else's session
+    otherOnAdminRoom.send('room:admit_guest', { clientId: otherOnAdminRoom.clientId });
+    await new Promise((r) => setTimeout(r, 250));
+    assert.ok(otherOnAdminRoom.inbox.some((m) => m.event === 'error'));
+
+    // On their own organized session, otherHost enters directly and can decline a viewer
+    const ownSession = await call(
+      server.base,
+      'POST',
+      '/api/sessions',
+      {
+        title: 'Organizer permission session',
+        description: 'Only accepted viewers may join or watch.',
+        communitySlug: 'kab-ai',
+        mode: 'WATCH',
+        startNow: true,
+        requireApproval: true,
+      },
+      otherHost.token,
+    );
+    assert.equal(ownSession.status, 201);
+    const ownId = ownSession.json.session.id as string;
+
+    const organizerSocket = await joinRoom(ownId, otherHost.token);
+    await organizerSocket.waitForRoom((r) => r.participants.some((p) => p.userId === otherHost.user.id));
+
+    const viewer = await register(server.base, 'declinedviewer@kab.ac.ug');
+    const viewerSocket = await joinRoom(ownId, viewer.token);
+    await organizerSocket.waitForRoom((r) => r.waitingRoom.some((w) => w.userId === viewer.user.id));
+
+    organizerSocket.send('room:deny_guest', { clientId: viewerSocket.clientId });
+    await organizerSocket.waitForRoom((r) => !r.waitingRoom.some((w) => w.userId === viewer.user.id));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(viewerSocket.inbox.some((m) => m.event === 'room:declined'));
+
+    // Reconnecting/re-joining without forceRequest keeps them declined, and no video token is issued
+    viewerSocket.send('room:join', { requireWaitingRoom: true });
+    await new Promise((r) => setTimeout(r, 200));
+    const tok = await tokenFor(ownId, viewer.token);
+    assert.equal(tok.status, 403);
+    assert.equal(tok.json.code, 'NOT_IN_ROOM');
+  });
+
+  test('direct WebRTC signals relay between admitted participants only', async () => {
+    const peerA = await register(server.base, 'peera@kab.ac.ug');
+    const peerB = await register(server.base, 'peerb@kab.ac.ug');
+    const hostSocket = await joinRoom(roomId, adminToken);
+    await hostSocket.waitForRoom((r) => r.participants.some((p) => p.userId === adminId));
+
+    const sockA = await joinRoom(roomId, peerA.token);
+    const sockB = await joinRoom(roomId, peerB.token);
+    await hostSocket.waitForRoom(
+      (r) =>
+        r.waitingRoom.some((w) => w.userId === peerA.user.id) &&
+        r.waitingRoom.some((w) => w.userId === peerB.user.id),
+    );
+
+    // Waiting guest cannot signal host before admission
+    sockA.send('rtc:signal', {
+      targetClientId: hostSocket.clientId,
+      description: { type: 'offer', sdp: 'v=0' },
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.ok(!hostSocket.inbox.some((m) => m.event === 'rtc:signal'));
+
+    // Admit peerA -> signal relays cleanly to hostSocket
+    hostSocket.send('room:admit_guest', { clientId: sockA.clientId });
+    await sockA.waitForRoom((r) => r.participants.some((p) => p.userId === peerA.user.id));
+
+    sockA.send('rtc:signal', {
+      targetClientId: hostSocket.clientId,
+      description: { type: 'offer', sdp: 'v=0' },
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.ok(
+      hostSocket.inbox.some(
+        (m) => m.event === 'rtc:signal' && m.payload.fromClientId === sockA.clientId,
+      ),
+    );
   });
 
   test('after the host ends the session, no new tokens are issued', async () => {

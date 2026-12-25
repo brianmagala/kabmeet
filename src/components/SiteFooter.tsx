@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useKabmeet } from '../context/KabmeetContext';
+import { PillPulseButton } from './KabmeetMoments';
 import type { SiteFooterConfig } from '../types/kabmeet';
 
 function safeHref(url: string): string {
@@ -220,13 +221,14 @@ export function SiteFooterEditorForm({
             Cancel
           </button>
         )}
-        <button
+        <PillPulseButton
           type="submit"
-          disabled={saving}
-          className="h-10 rounded-full bg-signal-green px-6 text-xs font-semibold uppercase tracking-wider text-night-forest transition-transform hover:brightness-95 disabled:opacity-70"
+          busy={saving}
+          busyLabel="Saving..."
+          className="h-10 rounded-full bg-signal-green px-6 text-xs font-semibold uppercase tracking-wider text-night-forest transition-transform hover:brightness-95"
         >
-          {saving ? 'Saving...' : submitLabel}
-        </button>
+          {submitLabel}
+        </PillPulseButton>
       </div>
     </form>
   );

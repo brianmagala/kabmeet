@@ -7,7 +7,12 @@ import {
   Users,
 } from 'lucide-react';
 import { useKabmeet } from '../context/KabmeetContext';
-import { KabmeetLoadingCard } from '../components/KabmeetLoader';
+import {
+  PillPulseButton,
+  RowShimmer,
+  SlowStageNotice,
+} from '../components/KabmeetMoments';
+import { useLoadingStage } from '../hooks/useLoadingStage';
 import { SiteFooterEditorForm } from '../components/SiteFooter';
 import type {
   AuthUser,
@@ -43,6 +48,7 @@ export function AdminPage() {
   const [reports, setReports] = useState<ModerationReport[]>([]);
   const [auditLog, setAuditLog] = useState<RoleAuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const loadStage = useLoadingStage(loading);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<'users' | 'communities' | 'reports' | 'footer' | 'audit'>('users');
 
@@ -50,6 +56,8 @@ export function AdminPage() {
   const [commSlug, setCommSlug] = useState('');
   const [commDesc, setCommDesc] = useState('');
   const [commAccent, setCommAccent] = useState<'deep-green' | 'kab-blue'>('deep-green');
+  const [creatingCommunity, setCreatingCommunity] = useState(false);
+  const [busyReportId, setBusyReportId] = useState<string | null>(null);
 
   const loadAdmin = useCallback(async () => {
     setLoading(true);
@@ -117,6 +125,8 @@ export function AdminPage() {
 
   const handleCreateCommunity = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (creatingCommunity) return;
+    setCreatingCommunity(true);
     try {
       const res = await apiFetch<{ community: Community }>('/api/admin/communities', {
         method: 'POST',
@@ -134,6 +144,8 @@ export function AdminPage() {
       pushToast(`${res.community.name} added to Communities.`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not add community.', 'error');
+    } finally {
+      setCreatingCommunity(false);
     }
   };
 
@@ -141,6 +153,8 @@ export function AdminPage() {
     reportId: string,
     status: 'RESOLVED' | 'DISMISSED',
   ) => {
+    if (busyReportId === reportId) return;
+    setBusyReportId(reportId);
     try {
       const res = await apiFetch<{ report: ModerationReport }>(`/api/admin/reports/${reportId}`, {
         method: 'PATCH',
@@ -150,6 +164,8 @@ export function AdminPage() {
       pushToast(`Report marked ${status.toLowerCase()}.`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not update report.', 'error');
+    } finally {
+      setBusyReportId(null);
     }
   };
 
@@ -194,15 +210,28 @@ export function AdminPage() {
         </div>
       </div>
 
-      {loading ? (
+      {loading && users.length === 0 ? (
         <div className="mt-6">
-          <KabmeetLoadingCard
-            label="Loading admin console"
-            sublabel="Retrieving user directory, communities, and moderation reports."
-            slowHint={isSlowNetwork ? 'Weak network detected — still syncing.' : null}
-          />
+          {loadStage === 0 ? (
+            <div aria-hidden="true" className="min-h-[260px]" />
+          ) : loadStage >= 4 ? (
+            <div className="rounded-xl border border-border bg-surface p-8 text-center">
+              <SlowStageNotice stage={loadStage} onRetry={loadAdmin} />
+            </div>
+          ) : (
+            <>
+              <RowShimmer rows={5} label="Loading admin console" />
+              <div className="flex justify-center">
+                <SlowStageNotice
+                  stage={loadStage}
+                  extraHint={isSlowNetwork ? 'Weak network detected — still syncing.' : null}
+                  onRetry={loadAdmin}
+                />
+              </div>
+            </>
+          )}
         </div>
-      ) : error ? (
+      ) : error && users.length === 0 ? (
         <div className="mt-6 rounded-xl border border-live-red/40 bg-live-red/10 p-6 text-center">
           <p className="text-sm text-live-red">{error}</p>
         </div>
@@ -340,12 +369,14 @@ export function AdminPage() {
                     <option value="kab-blue">KAB Blue</option>
                   </select>
                 </div>
-                <button
+                <PillPulseButton
                   type="submit"
+                  busy={creatingCommunity}
+                  busyLabel="Creating..."
                   className="h-10 w-full rounded-full bg-signal-green text-xs font-semibold uppercase tracking-wider text-night-forest"
                 >
                   Create community
-                </button>
+                </PillPulseButton>
               </form>
             </div>
           )}
@@ -381,20 +412,24 @@ export function AdminPage() {
                     </div>
                     {rep.status === 'OPEN' && (
                       <div className="flex gap-2">
-                        <button
+                        <PillPulseButton
                           type="button"
+                          busy={busyReportId === rep.id}
+                          busyLabel="Updating..."
                           onClick={() => handleReportStatus(rep.id, 'RESOLVED')}
                           className="h-9 rounded-full bg-signal-green px-4 text-xs font-semibold text-night-forest"
                         >
                           Resolve
-                        </button>
-                        <button
+                        </PillPulseButton>
+                        <PillPulseButton
                           type="button"
+                          busy={busyReportId === rep.id}
+                          busyLabel="Updating..."
                           onClick={() => handleReportStatus(rep.id, 'DISMISSED')}
                           className="h-9 rounded-full border border-border px-4 text-xs font-semibold"
                         >
                           Dismiss
-                        </button>
+                        </PillPulseButton>
                       </div>
                     )}
                   </div>

@@ -67,6 +67,7 @@ export interface KabSession {
   peakViewers: number;
   attendeeCount?: number;
   isPrivateClass: boolean;
+  requireApproval?: boolean;
   courseCode: string | null;
   allowedStudents: string[];
   canJoin?: boolean;
@@ -167,6 +168,7 @@ export interface SessionRealtimeState {
   slowModeSeconds: number;
   blockedWords: string[];
   endedForAll: boolean;
+  requireApproval?: boolean;
   pinnedMessageId: string | null;
   messages: ChatMessage[];
   questions: QaQuestion[];

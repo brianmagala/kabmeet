@@ -9,8 +9,8 @@ import type {
   SessionWorkspace,
   WaitingGuest,
 } from '../types/kabmeet';
+import { allowBurst, MAX_FLOATING } from '../shared/reactions';
 import { useKabmeet } from '../context/KabmeetContext';
-import { MAX_FLOATING, allowBurst } from '../shared/reactions';
 
 export interface FloatingHeart {
   id: string;
@@ -19,6 +19,14 @@ export interface FloatingHeart {
   userName?: string;
   /** A drawn sticker instead of an emoji. */
   sticker?: { id: string; label: string };
+}
+
+export interface RtcSignalMessage {
+  fromClientId: string;
+  fromUserId: string;
+  description?: RTCSessionDescriptionInit;
+  candidate?: RTCIceCandidateInit;
+  trackKinds?: Record<string, 'camera' | 'screen'>;
 }
 
 /** `monitor: true` is for the Host Panel: it joins to moderate, so it never counts as a viewer or earns engagement. */
@@ -30,8 +38,14 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
   dataSaverRef.current = dataSaver;
   const burstStamps = useRef<number[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
+  const pendingQueueRef = useRef<Array<{ event: string; payload: Record<string, unknown> }>>([]);
+  const sendingTimerRef = useRef<number | null>(null);
+  const signalHandlerRef = useRef<((msg: RtcSignalMessage) => void) | null>(null);
   const [connected, setConnected] = useState(false);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [sendingChat, setSendingChat] = useState(false);
   const [accessDenied, setAccessDenied] = useState<string | null>(null);
+  const [declinedMessage, setDeclinedMessage] = useState<string | null>(null);
   const [clientId, setClientId] = useState<string | null>(null);
   const [state, setState] = useState<SessionRealtimeState | null>(null);
   const [hearts, setHearts] = useState<FloatingHeart[]>([]);
@@ -54,6 +68,13 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
         if (cancelled) return;
         setConnected(true);
         setAccessDenied(null);
+        const queued = pendingQueueRef.current.splice(0);
+        if (queued.length > 0) {
+          setQueuedCount(0);
+          queued.forEach((item) => {
+            ws.send(JSON.stringify(item));
+          });
+        }
       };
 
       ws.onmessage = (evt) => {
@@ -69,6 +90,7 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
         switch (msg.event) {
           case 'session:init': {
             setClientId(String(payload.clientId ?? ''));
+            setDeclinedMessage(null);
             setState(payload.snapshot as SessionRealtimeState);
             break;
           }
@@ -86,6 +108,11 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
           }
           case 'chat:message': {
             const incoming = payload as unknown as ChatMessage;
+            setSendingChat(false);
+            if (sendingTimerRef.current) {
+              window.clearTimeout(sendingTimerRef.current);
+              sendingTimerRef.current = null;
+            }
             setState((prev) => {
               if (!prev) return prev;
               if (prev.messages.some((m) => m.id === incoming.id)) return prev;
@@ -96,7 +123,13 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
               const floatId = `stk-${incoming.id}`;
               setHearts((prev) => [
                 ...prev.slice(-(MAX_FLOATING - 1)),
-                { id: floatId, emoji: '', leftPercent: 40 + Math.floor(Math.random() * 40), userName: incoming.userName, sticker: { id: incoming.stickerId!, label: incoming.text } },
+                {
+                  id: floatId,
+                  emoji: '',
+                  leftPercent: 40 + Math.floor(Math.random() * 40),
+                  userName: incoming.userName,
+                  sticker: { id: incoming.stickerId!, label: incoming.text },
+                },
               ]);
               window.setTimeout(() => setHearts((prev) => prev.filter((h) => h.id !== floatId)), 2300);
             }
@@ -195,6 +228,23 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
             );
             break;
           }
+          case 'room:admitted': {
+            setDeclinedMessage(null);
+            break;
+          }
+          case 'room:declined': {
+            setDeclinedMessage(
+              String(payload.message ?? 'The organizer declined your request to enter this session.'),
+            );
+            break;
+          }
+          case 'room:approval_updated': {
+            const nextRequireApproval = Boolean(payload.requireApproval);
+            setState((prev) =>
+              prev ? { ...prev, requireApproval: nextRequireApproval } : prev,
+            );
+            break;
+          }
           case 'room:ended': {
             setState((prev) => (prev ? { ...prev, endedForAll: true } : prev));
             pushToast('This session was ended by the host.', 'info');
@@ -219,6 +269,10 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
             );
             break;
           }
+          case 'rtc:signal': {
+            signalHandlerRef.current?.(payload as unknown as RtcSignalMessage);
+            break;
+          }
           case 'notification:new': {
             window.dispatchEvent(new Event('kabmeet:notification'));
             break;
@@ -232,6 +286,7 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
           }
           case 'error': {
             const errMsg = String(payload.message ?? 'Action not permitted.');
+            setSendingChat(false);
             pushToast(errMsg, 'error');
             if (errMsg.toLowerCase().includes('permission')) {
               setAccessDenied(errMsg);
@@ -257,6 +312,8 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
     return () => {
       cancelled = true;
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (sendingTimerRef.current) window.clearTimeout(sendingTimerRef.current);
+      pendingQueueRef.current = [];
       wsRef.current?.close();
       wsRef.current = null;
     };
@@ -264,8 +321,20 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
 
   const emit = useCallback((event: string, payload: Record<string, unknown> = {}) => {
     const ws = wsRef.current;
+    if (event === 'chat:send') {
+      setSendingChat(true);
+      if (sendingTimerRef.current) window.clearTimeout(sendingTimerRef.current);
+      sendingTimerRef.current = window.setTimeout(() => setSendingChat(false), 650);
+    }
+
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ event, payload }));
+      return;
+    }
+
+    if (event === 'chat:send' || event === 'qa:ask' || event === 'poll:vote') {
+      pendingQueueRef.current.push({ event, payload });
+      setQueuedCount(pendingQueueRef.current.length);
     }
   }, []);
 
@@ -294,9 +363,19 @@ export function useSessionRealtime(sessionId: string, options: { monitor?: boole
     [emit],
   );
 
+  const clearDeclined = useCallback(() => setDeclinedMessage(null), []);
+  const setSignalHandler = useCallback((handler: ((msg: RtcSignalMessage) => void) | null) => {
+    signalHandlerRef.current = handler;
+  }, []);
+
   return {
     connected,
+    queuedCount,
+    sendingChat,
     accessDenied,
+    declinedMessage,
+    clearDeclined,
+    setSignalHandler,
     clientId,
     state,
     hearts,

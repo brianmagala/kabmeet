@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { announceFollow } from '../lib/push';
 import { ArrowLeft, CalendarDays, MessageSquare, Play, Users } from 'lucide-react';
 import { useKabmeet } from '../context/KabmeetContext';
-import { ShimmerGrid, SlowStageNotice } from '../components/KabmeetMoments';
+import { PillPulseButton, ShimmerGrid, SlowStageNotice } from '../components/KabmeetMoments';
 import { useLoadingStage } from '../hooks/useLoadingStage';
 import type { Community, CommunityPost, KabSession } from '../types/kabmeet';
 
@@ -22,6 +22,7 @@ export function CommunitiesPage() {
   const [postTitle, setPostTitle] = useState('');
   const [postBody, setPostBody] = useState('');
   const [posting, setPosting] = useState(false);
+  const [followingSlug, setFollowingSlug] = useState<string | null>(null);
 
   const canPost =
     role === 'HOST' || role === 'MODERATOR' || role === 'LECTURER' || role === 'ADMIN';
@@ -59,6 +60,8 @@ export function CommunitiesPage() {
       navigate('auth');
       return;
     }
+    if (followingSlug === slug) return;
+    setFollowingSlug(slug);
     try {
       const res = await apiFetch<{ isFollowing: boolean; memberCount: number }>(
         `/api/communities/${slug}/follow`,
@@ -85,6 +88,8 @@ export function CommunitiesPage() {
       pushToast(res.isFollowing ? 'Community followed.' : 'Unfollowed community.', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Action failed.', 'error');
+    } finally {
+      setFollowingSlug(null);
     }
   };
 
@@ -111,11 +116,17 @@ export function CommunitiesPage() {
     }
   };
 
-  if (loading) {
+  const hasExistingView = activeCommunitySlug ? detail?.community.slug === activeCommunitySlug : communities.length > 0;
+
+  if (loading && !hasExistingView) {
     return (
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         {loadStage === 0 ? (
           <div aria-hidden="true" className="min-h-[320px]" />
+        ) : loadStage >= 4 ? (
+          <div className="rounded-xl border border-border bg-surface p-8 text-center">
+            <SlowStageNotice stage={loadStage} onRetry={loadCommunities} />
+          </div>
         ) : (
           <>
             <ShimmerGrid
@@ -186,17 +197,19 @@ export function CommunitiesPage() {
                 {community.memberCount} members
               </p>
             </div>
-            <button
+            <PillPulseButton
               type="button"
               onClick={() => handleFollow(community.slug)}
-              className={`h-11 shrink-0 whitespace-nowrap rounded-full px-6 text-xs font-semibold uppercase tracking-wider transition-transform active:scale-[0.98] ${
+              busy={followingSlug === community.slug}
+              busyLabel="Updating..."
+              className={`h-11 shrink-0 rounded-full px-6 text-xs font-semibold uppercase tracking-wider transition-transform active:scale-[0.98] ${
                 community.isFollowing
                   ? 'border border-white/40 bg-white/15 text-white'
                   : 'bg-signal-green text-night-forest'
               }`}
             >
               {community.isFollowing ? 'Following' : 'Follow community'}
-            </button>
+            </PillPulseButton>
           </div>
         </section>
 
@@ -304,13 +317,14 @@ export function CommunitiesPage() {
                   placeholder="Share updates, datasets, or meetup notes..."
                   className="w-full rounded-lg border border-border bg-background p-3 text-sm"
                 />
-                <button
+                <PillPulseButton
                   type="submit"
-                  disabled={posting}
+                  busy={posting}
+                  busyLabel="Publishing..."
                   className="h-9 rounded-full bg-signal-green px-4 text-xs font-semibold text-night-forest"
                 >
-                  {posting ? 'Posting...' : 'Publish post'}
-                </button>
+                  Publish post
+                </PillPulseButton>
               </form>
             )}
 
@@ -386,9 +400,11 @@ export function CommunitiesPage() {
               >
                 Open community
               </button>
-              <button
+              <PillPulseButton
                 type="button"
                 onClick={() => handleFollow(c.slug)}
+                busy={followingSlug === c.slug}
+                busyLabel="Updating..."
                 className={`h-10 rounded-full px-4 text-xs font-semibold ${
                   c.isFollowing
                     ? 'bg-sun-yellow text-night-forest'
@@ -396,7 +412,7 @@ export function CommunitiesPage() {
                 }`}
               >
                 {c.isFollowing ? 'Following' : 'Follow'}
-              </button>
+              </PillPulseButton>
             </div>
           </article>
         ))}

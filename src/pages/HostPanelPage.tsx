@@ -16,15 +16,23 @@ import {
 } from 'lucide-react';
 import { useKabmeet } from '../context/KabmeetContext';
 import { useSessionRealtime } from '../hooks/useSessionRealtime';
-import { KabmeetLoadingCard, KabmeetSignalPrism } from '../components/KabmeetLoader';
+import {
+  MetricShimmerGrid,
+  PillPulseButton,
+  SignalBars,
+  SlowStageNotice,
+} from '../components/KabmeetMoments';
+import { useLoadingStage } from '../hooks/useLoadingStage';
 import { SessionStatsCard } from '../components/SessionStatsCard';
 import type { KabSession } from '../types/kabmeet';
 
 export function HostPanelPage() {
-  const { apiFetch, navigate, role, pushToast, isSlowNetwork } = useKabmeet();
+  const { apiFetch, navigate, user, role, pushToast, isSlowNetwork } = useKabmeet();
   const [sessions, setSessions] = useState<KabSession[]>([]);
   const [selectedId, setSelectedId] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const loadStage = useLoadingStage(loading);
+  const [updatingStatus, setUpdatingStatus] = useState<null | 'LIVE' | 'UPCOMING' | 'REPLAY'>(null);
 
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOptionsInput, setPollOptionsInput] = useState('Yes, keep going\nNeed more examples');
@@ -119,7 +127,8 @@ export function HostPanelPage() {
   };
 
   const handleStatusChange = async (status: 'LIVE' | 'UPCOMING' | 'REPLAY') => {
-    if (!selectedId) return;
+    if (!selectedId || updatingStatus) return;
+    setUpdatingStatus(status);
     try {
       await apiFetch(`/api/sessions/${selectedId}/status`, {
         method: 'PATCH',
@@ -129,6 +138,8 @@ export function HostPanelPage() {
       pushToast(`Session marked as ${status}.`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Could not change status.', 'error');
+    } finally {
+      setUpdatingStatus(null);
     }
   };
 
@@ -181,13 +192,26 @@ export function HostPanelPage() {
         </div>
       </div>
 
-      {loading ? (
+      {loading && sessions.length === 0 ? (
         <div className="mt-6">
-          <KabmeetLoadingCard
-            label="Loading host control panel"
-            sublabel="Connecting live viewer telemetry, waiting queues, and moderation tools."
-            slowHint={isSlowNetwork ? 'Weak network — keeping moderation socket active.' : null}
-          />
+          {loadStage === 0 ? (
+            <div aria-hidden="true" className="min-h-[320px]" />
+          ) : loadStage >= 4 ? (
+            <div className="rounded-xl border border-border bg-surface p-8 text-center">
+              <SlowStageNotice stage={loadStage} onRetry={loadSessions} />
+            </div>
+          ) : (
+            <>
+              <MetricShimmerGrid label="Loading host control panel" />
+              <div className="flex justify-center">
+                <SlowStageNotice
+                  stage={loadStage}
+                  extraHint={isSlowNetwork ? 'Weak network — keeping moderation socket active.' : null}
+                  onRetry={loadSessions}
+                />
+              </div>
+            </>
+          )}
         </div>
       ) : !selectedSession ? (
         <div className="mt-6 rounded-xl border border-border bg-surface p-10 text-center">
@@ -204,10 +228,12 @@ export function HostPanelPage() {
               <p className="mt-2 font-mono text-3xl font-bold tabular-nums text-indaba-deep-green dark:text-signal-green">
                 {state?.viewerCount ?? selectedSession.viewerCount}
               </p>
-              <p className="mt-1 flex items-center gap-1.5 text-xs text-muted">
-                {!connected && <KabmeetSignalPrism size="xs" label="Connecting socket" />}
-                <span>{connected ? 'Realtime socket active' : 'Connecting...'}</span>
-              </p>
+              <div className="mt-1.5 text-xs text-muted">
+                <SignalBars
+                  level={!connected ? 'reconnecting' : isSlowNetwork ? 'weak' : 'strong'}
+                  label={!connected ? 'Reconnecting' : isSlowNetwork ? 'Weak' : 'Strong'}
+                />
+              </div>
             </div>
 
             <div className="rounded-xl border border-border bg-surface p-5">
@@ -245,9 +271,11 @@ export function HostPanelPage() {
                 </h2>
                 <div className="mt-4 flex flex-wrap gap-2">
                   {(['LIVE', 'UPCOMING', 'REPLAY'] as const).map((st) => (
-                    <button
+                    <PillPulseButton
                       key={st}
                       type="button"
+                      busy={updatingStatus === st}
+                      busyLabel="Updating..."
                       onClick={() => handleStatusChange(st)}
                       className={`h-9 rounded-full px-4 text-xs font-semibold ${
                         selectedSession.status === st
@@ -258,7 +286,7 @@ export function HostPanelPage() {
                       }`}
                     >
                       Mark {st}
-                    </button>
+                    </PillPulseButton>
                   ))}
 
                   <button
@@ -365,6 +393,34 @@ export function HostPanelPage() {
                 </h2>
 
                 <div className="mt-4 space-y-4">
+                  {selectedSession && (role === 'ADMIN' || selectedSession.hostId === user?.id) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2.5 text-xs">
+                      <span>
+                        Viewer admission:{' '}
+                        <strong>
+                          {(state?.requireApproval ?? selectedSession.requireApproval ?? true)
+                            ? 'Seek permission first'
+                            : 'Open entry'}
+                        </strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const current =
+                            state?.requireApproval ?? selectedSession.requireApproval ?? true;
+                          emit('room:set_approval', { requireApproval: !current });
+                        }}
+                        className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-3 font-semibold hover:border-amber-gold"
+                      >
+                        <Lock className="h-3 w-3" />
+                        <span>
+                          {(state?.requireApproval ?? selectedSession.requireApproval ?? true)
+                            ? 'Turn permission OFF'
+                            : 'Turn permission ON'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                   <div>
                     <p className="text-xs font-semibold text-muted">
                       Waiting room ({waitingRoom.length})
@@ -386,15 +442,15 @@ export function HostPanelPage() {
                                 className="inline-flex h-7 items-center gap-1 rounded-full bg-signal-green px-3 font-semibold text-night-forest"
                               >
                                 <Check className="h-3 w-3" />
-                                <span>Admit</span>
+                                <span>Accept</span>
                               </button>
                               <button
                                 type="button"
                                 onClick={() => emit('room:deny_guest', { clientId: g.clientId })}
-                                className="inline-flex h-7 items-center gap-1 rounded-full border border-border px-2.5 text-muted hover:text-live-red"
+                                className="inline-flex h-7 items-center gap-1 rounded-full border border-live-red/50 px-2.5 font-semibold text-live-red hover:bg-live-red/10"
                               >
                                 <X className="h-3 w-3" />
-                                <span>Deny</span>
+                                <span>Do not accept</span>
                               </button>
                             </div>
                           </div>

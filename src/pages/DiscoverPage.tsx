@@ -7,7 +7,6 @@ import { HomeSearchBar } from '../components/HomeSearchBar';
 import { EventSoonCard } from '../components/EventSoonCard';
 import { LiveCountdown } from '../components/LiveCountdown';
 import { SessionCard } from '../components/SessionCard';
-import { KabmeetSignalPrism } from '../components/KabmeetLoader';
 import { PillPulseButton, ShimmerGrid, SlowStageNotice } from '../components/KabmeetMoments';
 import { useLoadingStage } from '../hooks/useLoadingStage';
 import type { Community, KabSession, SessionContentType } from '../types/kabmeet';
@@ -32,6 +31,7 @@ export function DiscoverPage() {
   const [newMode, setNewMode] = useState<'WATCH' | 'ROOM'>('WATCH');
   const [newContentType, setNewContentType] = useState<'' | SessionContentType>('');
   const [startNow, setStartNow] = useState(true);
+  const [requireApproval, setRequireApproval] = useState(true);
   const [creating, setCreating] = useState(false);
 
   const canHost =
@@ -130,6 +130,7 @@ export function DiscoverPage() {
           mode: newMode,
           ...(newContentType ? { contentType: newContentType } : {}),
           startNow,
+          requireApproval,
         }),
       });
       setSessions((prev) => [res.session, ...prev]);
@@ -312,9 +313,13 @@ export function DiscoverPage() {
 
       {/* Sessions Grid */}
       <section className="mt-6">
-        {loading ? (
+        {loading && sessions.length === 0 ? (
           loadStage === 0 ? (
             <div aria-hidden="true" className="min-h-[320px]" />
+          ) : loadStage >= 4 ? (
+            <div className="rounded-xl border border-border bg-surface p-8 text-center">
+              <SlowStageNotice stage={loadStage} onRetry={loadDiscover} />
+            </div>
           ) : (
             <>
               <ShimmerGrid count={6} label="Loading live campus sessions" />
@@ -327,7 +332,7 @@ export function DiscoverPage() {
               </div>
             </>
           )
-        ) : error ? (
+        ) : error && sessions.length === 0 ? (
           <div className="rounded-xl border border-live-red/40 bg-live-red/10 p-6 text-center">
             <p className="text-sm font-medium text-live-red">{error}</p>
             <button
@@ -371,27 +376,42 @@ export function DiscoverPage() {
             </button>
           </div>
         ) : (
-          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {sessions.map((session) => (
-              <SessionCard
-                key={session.id}
-                session={session}
-                onJoin={(target) =>
-                  navigate(target.mode === 'ROOM' ? 'room' : 'watch', {
-                    sessionId: target.id,
-                  })
-                }
-                onOpenAlternateView={(target) =>
-                  navigate(target.mode === 'ROOM' ? 'watch' : 'room', {
-                    sessionId: target.id,
-                  })
-                }
-                onOpenCommunity={(slug) =>
-                  navigate('communities', { communitySlug: slug })
-                }
-                onToggleRemind={handleToggleRemind}
-              />
-            ))}
+          <div className="space-y-5">
+            {loading && loadStage >= 2 && (
+              <div className="flex justify-center">
+                <SlowStageNotice
+                  stage={loadStage}
+                  extraHint={isSlowNetwork ? 'Slow network detected. Keeping current sessions on screen.' : null}
+                  onRetry={loadDiscover}
+                />
+              </div>
+            )}
+            <div
+              className={`grid gap-6 transition-opacity duration-150 sm:grid-cols-2 lg:grid-cols-3 ${
+                loading && loadStage >= 1 && loadStage < 4 ? 'opacity-75' : 'opacity-100'
+              }`}
+            >
+              {sessions.map((session) => (
+                <SessionCard
+                  key={session.id}
+                  session={session}
+                  onJoin={(target) =>
+                    navigate(target.mode === 'ROOM' ? 'room' : 'watch', {
+                      sessionId: target.id,
+                    })
+                  }
+                  onOpenAlternateView={(target) =>
+                    navigate(target.mode === 'ROOM' ? 'watch' : 'room', {
+                      sessionId: target.id,
+                    })
+                  }
+                  onOpenCommunity={(slug) =>
+                    navigate('communities', { communitySlug: slug })
+                  }
+                  onToggleRemind={handleToggleRemind}
+                />
+              ))}
+            </div>
           </div>
         )}
       </section>
@@ -511,6 +531,16 @@ export function DiscoverPage() {
                   className="h-4 w-4 accent-indaba-deep-green"
                 />
                 <span>Go live immediately on Discover (uncheck to list as Upcoming)</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 text-xs font-medium">
+                <input
+                  type="checkbox"
+                  checked={requireApproval}
+                  onChange={(e) => setRequireApproval(e.target.checked)}
+                  className="h-4 w-4 accent-indaba-deep-green"
+                />
+                <span>Require my permission first (accept or decline viewers before they enter)</span>
               </label>
 
               <div className="flex justify-end gap-3 pt-2">

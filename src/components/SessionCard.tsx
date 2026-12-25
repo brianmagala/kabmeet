@@ -9,7 +9,6 @@ import {
   Disc,
   GraduationCap,
   Hand,
-  Loader2,
   MessageCircleQuestion,
   Play,
   Radio,
@@ -18,6 +17,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useOptionalKabmeet } from '../context/KabmeetContext';
+import { PillPulseButton } from './KabmeetMoments';
 import type { KabSession, SessionContentType } from '../types/kabmeet';
 
 interface SessionCardProps {
@@ -237,7 +237,7 @@ export function SessionCard({
   const featureBadges = resolveSessionFeatureBadges(session);
 
   return (
-    <article className="flex flex-col overflow-hidden rounded-xl border border-border bg-surface transition-shadow duration-150 hover:shadow-md">
+    <article className="flex flex-col overflow-hidden rounded-xl border border-border bg-surface transition-[border-color,box-shadow] duration-150 hover:border-indaba-deep-green/35 hover:shadow-md dark:hover:border-signal-green/40">
       {/* Thumbnail + Status Overlay */}
       <div className="relative aspect-video w-full overflow-hidden bg-night-forest">
         <img
@@ -375,28 +375,20 @@ export function SessionCard({
 
         {/* Primary Action Row */}
         <div className="mt-4 flex items-center gap-2.5">
-          <button
+          <PillPulseButton
             type="button"
             onClick={handleJoinClick}
-            disabled={showJoining}
-            aria-busy={showJoining}
-            className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-signal-green px-4 text-xs font-semibold text-night-forest transition-all duration-150 hover:brightness-95 active:scale-[0.98] disabled:cursor-wait disabled:opacity-85"
+            busy={showJoining}
+            busyLabel="Joining..."
+            className="h-10 flex-1 rounded-full bg-signal-green px-4 text-xs font-semibold text-night-forest transition-transform duration-150 hover:brightness-95 active:scale-[0.98]"
           >
-            {showJoining ? (
-              <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.25} aria-hidden="true" />
-            ) : session.mode === 'ROOM' ? (
+            {session.mode === 'ROOM' ? (
               <Video className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
             ) : (
               <Play className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
             )}
-            <span>
-              {showJoining
-                ? 'Joining...'
-                : session.status === 'REPLAY'
-                  ? 'Watch replay'
-                  : 'Join'}
-            </span>
-          </button>
+            <span>{session.status === 'REPLAY' ? 'Watch replay' : 'Join'}</span>
+          </PillPulseButton>
 
           {session.status === 'UPCOMING' && onToggleRemind && (
             <button

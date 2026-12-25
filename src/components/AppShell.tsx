@@ -11,12 +11,13 @@ import {
   Trophy,
   UserCircle2,
   Users,
-  WifiOff,
   X,
 } from 'lucide-react';
 import { useKabmeet, type AppRoute } from '../context/KabmeetContext';
+import { useLoadingStage } from '../hooks/useLoadingStage';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
-import { KabmeetSignalPrism, TopNetworkBar } from './KabmeetLoader';
+import { BeaconLoader, TopThread } from './KabmeetLoader';
+import { SignalBars } from './KabmeetMoments';
 import { NotificationBell } from './NotificationBell';
 import { PushOptIn } from './PushOptIn';
 import { SiteFooter } from './SiteFooter';
@@ -87,10 +88,13 @@ export function OfflineIndicator() {
   return (
     <div
       role="status"
-      className="fixed bottom-20 left-4 z-50 flex items-center gap-2 rounded-full border border-amber-gold bg-night-forest px-3.5 py-2 text-xs font-medium text-sun-yellow shadow-lg md:bottom-6"
+      aria-live="polite"
+      className="fixed bottom-20 left-3 right-3 z-50 mx-auto flex max-w-md items-center gap-3 rounded-xl border border-amber-gold/70 bg-night-forest/95 px-3.5 py-2.5 text-xs text-white shadow-xl backdrop-blur-md sm:left-4 sm:right-auto md:bottom-6"
     >
-      <WifiOff className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
-      <span>Offline mode — showing cached sessions</span>
+      <SignalBars level="reconnecting" label="Offline" className="shrink-0 text-sun-yellow" />
+      <span className="min-w-0 leading-snug text-mist">
+        You are offline. Chat messages will send when you are back.
+      </span>
     </div>
   );
 }
@@ -108,12 +112,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     logout,
     toasts,
     dismissToast,
+    pendingRequests,
     isBusy,
-    isSlowRequest,
     isSlowConnection,
     isSlowNetwork,
   } = useKabmeet();
   const isOnline = useOnlineStatus();
+  const globalLoadStage = useLoadingStage(pendingRequests > 0);
 
   const navLinks: Array<{ key: AppRoute; label: string; visible: boolean }> = [
     { key: 'discover', label: 'Discover', visible: true },
@@ -137,6 +142,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     { key: 'watch', label: 'Watch', icon: Play },
   ];
 
+  const showSlowBanner =
+    isOnline &&
+    pendingRequests > 0 &&
+    (globalLoadStage >= 2 || (isSlowConnection && globalLoadStage >= 1));
+
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
       <a
@@ -148,29 +158,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       {/* IndabaX Master Header */}
       <header className="sticky top-0 z-40 w-full border-b border-amber-gold/35 bg-indaba-deep-green text-white">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-4 sm:px-6 lg:gap-8 lg:px-8">
-          {/* Brand Wordmark + Live Activity Beacon */}
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => navigate('discover', { communitySlug: null })}
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-display text-xl font-bold uppercase tracking-[0.06em] text-white transition-opacity duration-150 hover:opacity-90 sm:gap-2 sm:text-2xl sm:tracking-[0.08em]"
-            >
-              <Radio className="h-4 w-4 text-signal-green sm:h-5 sm:w-5" strokeWidth={2} aria-hidden="true" />
-              <span>Kabmeet</span>
-            </button>
-            {isBusy && (
-              <span
-                title={isSlowNetwork ? 'Weak network — still loading' : 'Loading section'}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-sun-yellow"
-              >
-                <KabmeetSignalPrism size="xs" label="Loading Kabmeet" />
-                <span className="hidden sm:inline">
-                  {isSlowRequest ? 'Slow link' : 'Syncing'}
-                </span>
-              </span>
-            )}
-          </div>
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-3 sm:gap-6 sm:px-6 lg:gap-8 lg:px-8">
+          {/* Clean Brand Wordmark */}
+          <button
+            type="button"
+            onClick={() => navigate('discover', { communitySlug: null })}
+            className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap font-display text-xl font-bold uppercase tracking-[0.06em] text-white transition-opacity duration-150 hover:opacity-90 sm:text-2xl sm:tracking-[0.08em]"
+          >
+            <Radio className="h-4 w-4 text-signal-green sm:h-5 sm:w-5" strokeWidth={2} aria-hidden="true" />
+            <span>Kabmeet</span>
+          </button>
 
           {/* Spaced-Capitals Primary Nav */}
           <nav aria-label="Primary navigation" className="hidden items-center gap-5 md:flex lg:gap-7">
@@ -206,7 +203,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={toggleDataSaver}
               aria-pressed={dataSaver}
               aria-label={dataSaver ? 'Disable data saver mode' : 'Enable data saver mode'}
-              title={dataSaver ? 'Data saver on (360p / audio)' : 'Data saver off'}
+              title={dataSaver ? 'Data saver on (audio-only / 360p)' : 'Data saver off'}
               className={`inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border text-xs font-medium transition-colors duration-150 sm:h-10 sm:w-auto sm:min-w-[40px] sm:px-2.5 ${
                 dataSaver
                   ? 'border-sun-yellow bg-sun-yellow text-night-forest'
@@ -273,12 +270,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 Sign in
               </button>
             )}
-
           </div>
         </div>
       </header>
 
-      <TopNetworkBar active={isBusy} slow={isSlowNetwork} />
+      {/* Top Thread: thin green sweep with yellow head under header during route changes */}
+      <TopThread active={isBusy} slow={isSlowNetwork} />
 
       <main id="main-content" className="flex-1 pb-20 md:pb-0">
         {children}
@@ -317,31 +314,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <OfflineIndicator />
       <PushOptIn />
 
-      {/* Poor / Slow Network Floating Pill with Kabmeet Signal Prism */}
-      {isOnline && (isSlowRequest || (isSlowConnection && isBusy)) && (
+      {/* Staged Slow Network Floating Card with Beacon & Data Saver Offer */}
+      {showSlowBanner && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-20 left-4 z-50 flex items-center gap-3 rounded-2xl border border-amber-gold/60 bg-night-forest/95 px-3.5 py-2.5 text-xs text-white shadow-xl backdrop-blur-md md:bottom-6"
+          className="fixed bottom-20 left-3 right-3 z-50 mx-auto flex max-w-md items-center gap-3 rounded-xl border border-amber-gold/65 bg-night-forest/95 px-3.5 py-2.5 text-xs text-white shadow-xl backdrop-blur-md sm:left-4 sm:right-auto md:bottom-6"
         >
-          <KabmeetSignalPrism size="sm" label="Poor network connection" />
-          <div className="min-w-0">
+          <BeaconLoader
+            size="sm"
+            stopped={globalLoadStage >= 4}
+            label="Connection status"
+          />
+          <div className="min-w-0 flex-1">
             <p className="font-semibold text-sun-yellow">
-              {isSlowRequest ? 'Poor network — still connecting' : 'Slow network detected'}
+              {globalLoadStage >= 4
+                ? 'We could not reach Kabmeet. Check your connection and try again.'
+                : 'Your connection is slow. Still trying.'}
             </p>
-            <p className="text-[11px] text-mist/80">
-              {dataSaver
-                ? 'Data saver is protecting your stream.'
-                : 'Wait a moment or switch to Data saver.'}
-            </p>
+            {globalLoadStage >= 3 && globalLoadStage < 4 && (
+              <p className="text-[11px] text-mist/85">
+                {dataSaver
+                  ? 'Audio-only Data saver is active.'
+                  : 'Switch to audio only to use less data.'}
+              </p>
+            )}
           </div>
-          {!dataSaver && (
+          {globalLoadStage >= 3 && globalLoadStage < 4 && !dataSaver && (
             <button
               type="button"
               onClick={toggleDataSaver}
-              className="shrink-0 rounded-full bg-signal-green px-3 py-1 text-[11px] font-semibold text-night-forest"
+              className="shrink-0 whitespace-nowrap rounded-full bg-signal-green px-3 py-1.5 text-[11px] font-semibold text-night-forest"
             >
-              Data saver
+              Audio only
             </button>
           )}
         </div>

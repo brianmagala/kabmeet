@@ -169,13 +169,14 @@ export function ProfilePage() {
     );
   }
 
-  if (loading) {
+  if (loading && !data) {
     return (
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <KabmeetLoadingCard
           label="Loading your dashboard"
           sublabel="Gathering your sessions, attendance history, and followed communities."
           slowHint={isSlowNetwork ? 'Slow connection — retrieving your profile cleanly.' : null}
+          onRetry={loadProfile}
         />
       </div>
     );

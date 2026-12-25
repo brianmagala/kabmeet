@@ -11,7 +11,13 @@ import {
   X,
 } from 'lucide-react';
 import { useKabmeet } from '../context/KabmeetContext';
-import { KabmeetLoadingCard, KabmeetSignalPrism } from '../components/KabmeetLoader';
+import {
+  PillPulseButton,
+  RowShimmer,
+  ShimmerGrid,
+  SlowStageNotice,
+} from '../components/KabmeetMoments';
+import { useLoadingStage } from '../hooks/useLoadingStage';
 import type { AttendanceRecord, Community, KabSession } from '../types/kabmeet';
 
 interface VirtualClassItem extends KabSession {
@@ -30,6 +36,7 @@ export function ClassesPage() {
   const [classes, setClasses] = useState<VirtualClassItem[]>([]);
   const [communities, setCommunities] = useState<Community[]>([]);
   const [loading, setLoading] = useState(true);
+  const loadStage = useLoadingStage(loading);
   const [error, setError] = useState<string | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -129,7 +136,9 @@ export function ClassesPage() {
     }
     setExportingId(cls.id);
     try {
-      const response = await fetch(`/api/classes/${cls.id}/attendance.csv`, { credentials: 'same-origin' });
+      const response = await fetch(`/api/classes/${cls.id}/attendance.csv`, {
+        credentials: 'same-origin',
+      });
       if (!response.ok) {
         let message = 'Unable to export attendance CSV.';
         try {
@@ -211,15 +220,32 @@ export function ClassesPage() {
         )}
       </div>
 
-      {loading ? (
+      {loading && classes.length === 0 ? (
         <div className="mt-6">
-          <KabmeetLoadingCard
-            label="Loading private virtual classes"
-            sublabel="Checking enrolled courses and lecturer attendance rosters."
-            slowHint={isSlowNetwork ? 'Weak network detected — syncing your class list.' : null}
-          />
+          {loadStage === 0 ? (
+            <div aria-hidden="true" className="min-h-[280px]" />
+          ) : loadStage >= 4 ? (
+            <div className="rounded-xl border border-border bg-surface p-8 text-center">
+              <SlowStageNotice stage={loadStage} onRetry={loadClasses} />
+            </div>
+          ) : (
+            <>
+              <ShimmerGrid
+                count={4}
+                className="grid gap-6 md:grid-cols-2"
+                label="Loading private virtual classes"
+              />
+              <div className="flex justify-center">
+                <SlowStageNotice
+                  stage={loadStage}
+                  extraHint={isSlowNetwork ? 'Weak network detected — syncing your class list.' : null}
+                  onRetry={loadClasses}
+                />
+              </div>
+            </>
+          )}
         </div>
-      ) : error ? (
+      ) : error && classes.length === 0 ? (
         <div className="mt-6 rounded-xl border border-live-red/40 bg-live-red/10 p-6 text-center">
           <p className="text-sm font-medium text-live-red">{error}</p>
           <button
@@ -307,15 +333,16 @@ export function ClassesPage() {
                         </span>
                       </button>
 
-                      <button
+                      <PillPulseButton
                         type="button"
-                        disabled={exportingId === cls.id}
+                        busy={exportingId === cls.id}
+                        busyLabel="Exporting..."
                         onClick={() => handleExportCsv(cls)}
-                        className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-full bg-kab-blue px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+                        className="h-10 rounded-full bg-kab-blue px-4 text-xs font-semibold text-white transition-opacity hover:opacity-90"
                       >
                         <Download className="h-4 w-4" strokeWidth={2} />
-                        <span>{exportingId === cls.id ? 'Exporting...' : 'Export CSV'}</span>
-                      </button>
+                        <span>Export CSV</span>
+                      </PillPulseButton>
                     </>
                   )}
                 </div>
@@ -436,13 +463,14 @@ export function ClassesPage() {
                 >
                   Cancel
                 </button>
-                <button
+                <PillPulseButton
                   type="submit"
-                  disabled={creating}
+                  busy={creating}
+                  busyLabel="Creating..."
                   className="h-10 rounded-full bg-signal-green px-5 text-xs font-semibold uppercase tracking-wider text-night-forest"
                 >
-                  {creating ? 'Creating...' : 'Create class'}
-                </button>
+                  Create class
+                </PillPulseButton>
               </div>
             </form>
           </div>
@@ -466,14 +494,16 @@ export function ClassesPage() {
                 <p className="text-xs text-muted">{attendanceModalClass.title}</p>
               </div>
               <div className="flex items-center gap-2">
-                <button
+                <PillPulseButton
                   type="button"
+                  busy={exportingId === attendanceModalClass.id}
+                  busyLabel="Exporting..."
                   onClick={() => handleExportCsv(attendanceModalClass)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full bg-kab-blue px-4 text-xs font-semibold text-white"
+                  className="h-9 rounded-full bg-kab-blue px-4 text-xs font-semibold text-white"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Export CSV</span>
-                </button>
+                </PillPulseButton>
                 <button
                   type="button"
                   onClick={() => setAttendanceModalClass(null)}
@@ -487,11 +517,7 @@ export function ClassesPage() {
 
             <div className="mt-4 max-h-96 overflow-y-auto">
               {attendanceLoading ? (
-                <KabmeetLoadingCard
-                  compact
-                  label="Loading attendance roster"
-                  sublabel="Fetching student check-in times and duration."
-                />
+                <RowShimmer rows={4} label="Loading attendance roster" />
               ) : attendanceRecords.length === 0 ? (
                 <div className="rounded-xl border border-border bg-background p-8 text-center">
                   <Users className="mx-auto h-7 w-7 text-muted" />

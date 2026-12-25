@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Bell, BellRing, CalendarDays, Clock, Play, Video } from 'lucide-react';
+import { useLoadingStage } from '../hooks/useLoadingStage';
 import type { KabSession } from '../types/kabmeet';
 
 interface LiveCountdownProps {
@@ -81,19 +82,32 @@ export function LiveCountdown({
     return activeFuture ?? priorityUpcoming[0] ?? null;
   }, [sessions, nowMs]);
 
+  const loadStage = useLoadingStage(loading && sessions.length === 0);
+
   if (loading && sessions.length === 0) {
+    if (loadStage === 0) {
+      return (
+        <div
+          aria-hidden="true"
+          className="min-h-[212px] rounded-xl border border-white/10 bg-night-forest/65 p-5"
+        />
+      );
+    }
+
+    const shimmerClass = loadStage >= 4 ? 'kab-shimmer-dark kab-shimmer-paused' : 'kab-shimmer-dark';
     return (
       <div
+        role="status"
         aria-label="Loading next IndabaX or KAB AI session countdown"
         className="rounded-xl border border-white/15 bg-night-forest/80 p-5 text-white backdrop-blur-md"
       >
-        <div className="h-3 w-40 animate-pulse rounded bg-white/15" />
-        <div className="mt-3 h-6 w-3/4 animate-pulse rounded bg-white/15" />
+        <div className={`${shimmerClass} h-3 w-40 rounded`} />
+        <div className={`${shimmerClass} mt-3 h-6 w-3/4 rounded`} />
         <div className="mt-4 grid grid-cols-4 gap-2">
           {[0, 1, 2, 3].map((idx) => (
             <div
               key={idx}
-              className="h-16 animate-pulse rounded-lg border border-white/10 bg-white/5"
+              className={`${shimmerClass} h-16 rounded-lg border border-white/10`}
             />
           ))}
         </div>
