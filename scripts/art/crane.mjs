@@ -204,6 +204,14 @@ export function arm({ from, via, to, hand: kind = 'mitt', turn = 0, mirror = fal
   );
 }
 
+/** One plain hand, and the end of an arm that comes from below to hold something: [shoulder x, y, elbow x, y, wrist x, y, turn of the hand]. */
+export const MITT = shape('M-13 4C-20-10-18-26-8-30C2-34 13-31 16-21C19-11 15 0 10 5Z', F.grey) + flat('M12-22C10-8-2 0-14 0L-10 4H9C13 0 17-10 12-22Z', F.greyDark);
+export const holding = (list) =>
+  list.map(([x1, y1, x2, y2, x3, y3, turn]) => {
+    const d = `M${x1} ${y1}Q${x2} ${y2} ${x3} ${y3}`;
+    return put(MITT, { x: x3, y: y3, turn, flip: x1 > x3, size: 1.1 }) + `<g fill="none">${line(d, C.ink, 34) + line(d, CLOTH.dark, 24) + line(d, CLOTH.base, 17, { transform: 'translate(-3 -3)' })}</g>`;
+  }).join('');
+
 /* ---- Hoodie ---- */
 const cords = line('M-15 21C-14 31-19 37-17 46M15 21C16 31 12 39 17 48', C.neon, 5) + line('M-17 45L-16 51M17 47L18 53', C.neonLight, 8);
 export const PRINTS = {

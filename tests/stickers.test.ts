@@ -8,8 +8,6 @@ import { EMOTES, EMOTE_GROUPS, emoteUrl, getEmote } from '../src/shared/emotes';
 
 const KB = 1024;
 const FIRST_TWELVE = ['great-talk', 'mind-blown', 'slides-please', 'louder-please', 'need-a-break', 'thank-you', 'ship-it', 'kabale-hills', 'indabax', 'kab-ai', 'cheers', 'well-done'];
-/** The first twelve wait for their new drawing; this line goes away with it. */
-const REDRAWN = (id: string) => !FIRST_TWELVE.includes(id);
 const files = (folder: string) => readdirSync(path.join('public', folder)).sort();
 const read = (url: string) => readFileSync(path.join('public', url), 'utf8');
 const unique = (list: readonly string[]) => new Set(list).size === list.length;
@@ -65,8 +63,8 @@ describe('stickers', () => {
       const svg = read(stickerUrl(s.id));
       all += Buffer.byteLength(svg);
       assert.ok(Buffer.byteLength(svg) <= 12 * KB, `${s.id} is bigger than 12 KB`);
-      if (REDRAWN(s.id)) assertPlain(s.id, svg);
-      ids.push(...[...svg.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]).filter((id) => id !== 'c'));
+      assertPlain(s.id, svg);
+      ids.push(...[...svg.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]));
     }
     assert.ok(all <= KB * KB, `all stickers together are ${Math.round(all / KB)} KB`);
     assert.ok(unique(ids), 'two stickers use the same id inside: they would disturb each other on one page');
