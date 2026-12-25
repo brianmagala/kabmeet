@@ -3,6 +3,7 @@ import { BellRing, X } from 'lucide-react';
 import { useKabmeet } from '../context/KabmeetContext';
 import { enablePush, pushSupported } from '../lib/push';
 import type { NotificationConfig } from '../shared/notifications';
+import { Button, IconButton } from './ui';
 
 const ASKED_KEY = 'kab_push_asked';
 
@@ -67,24 +68,22 @@ export function PushOptIn() {
   };
 
   return (
-    <div role="dialog" aria-label="Get a nudge when clubs go live" className="fixed inset-x-3 bottom-20 z-50 rounded-2xl border border-amber-gold/50 bg-night-forest p-4 text-white shadow-xl md:inset-x-auto md:bottom-6 md:right-6 md:w-96">
-      <button type="button" onClick={dismiss} aria-label="Not now" className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-full text-white/70 hover:text-white">
-        <X className="h-4 w-4" aria-hidden="true" />
-      </button>
-      <div className="flex items-start gap-3 pr-6">
-        <BellRing className="mt-0.5 h-5 w-5 shrink-0 text-sun-yellow" strokeWidth={2} aria-hidden="true" />
-        <div className="min-w-0">
+    <div role="dialog" aria-label="Get a nudge when clubs go live" className="kab-pop fixed inset-x-3 bottom-[calc(var(--bar-h)+1rem)] z-50 p-4 sm:left-auto sm:right-6 sm:w-96">
+      <div className="flex items-start gap-3">
+        <BellRing className="mt-0.5 h-5 w-5 shrink-0 text-(--streak)" strokeWidth={2} aria-hidden="true" />
+        <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold">Want a nudge when this club goes live?</p>
-          <p className="mt-1 text-xs leading-relaxed text-mist/80">We will send a short alert to this device. You choose what you get, and you can set quiet hours in your profile.</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted">A short message comes to this device. You choose which ones, and quiet hours, in your profile.</p>
           <div className="mt-3 flex gap-2">
-            <button type="button" onClick={() => void turnOn()} disabled={busy} className="rounded-full bg-signal-green px-4 py-1.5 text-xs font-semibold text-night-forest disabled:opacity-60">
-              {busy ? 'Turning on…' : 'Turn on'}
-            </button>
-            <button type="button" onClick={dismiss} className="rounded-full border border-white/25 px-4 py-1.5 text-xs font-medium text-white hover:bg-white/10">
+            <Button size="sm" busy={busy} busyLabel="Turning on…" onClick={() => void turnOn()}>
+              Turn on
+            </Button>
+            <Button size="sm" variant="outline" onClick={dismiss}>
               Not now
-            </button>
+            </Button>
           </div>
         </div>
+        <IconButton icon={X} label="Close" size="sm" className="-mr-1.5 -mt-1.5" onClick={dismiss} />
       </div>
     </div>
   );

@@ -40,10 +40,11 @@ export function Button({
   );
 }
 
-/** A round button with only an icon. `label` is read out and shown as the tooltip. */
+/** A round button with only an icon. `label` is read out and shown as the tip, with the `shortcut` ("Ctrl+K") if there is one. */
 export function IconButton({
   icon: Icon,
   label,
+  shortcut,
   size = 'md',
   variant = 'ghost',
   className = '',
@@ -52,6 +53,7 @@ export function IconButton({
 }: Omit<React.ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
   icon: LucideIcon;
   label: string;
+  shortcut?: string;
   size?: 'sm' | 'md';
   variant?: 'primary' | 'outline' | 'ghost' | 'danger';
 }) {
@@ -60,7 +62,8 @@ export function IconButton({
       {...rest}
       type={type}
       aria-label={label}
-      title={label}
+      data-tip={label}
+      data-keys={shortcut}
       className={`kab-btn kab-btn-${variant} shrink-0 ${size === 'sm' ? 'h-9 w-9' : 'h-11 w-11'} ${className}`}
     >
       <Icon className="h-4 w-4" strokeWidth={2} aria-hidden="true" />

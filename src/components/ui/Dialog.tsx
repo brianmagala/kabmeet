@@ -25,8 +25,12 @@ export function Dialog({
   useEffect(() => {
     const el = ref.current;
     if (!el || !open) return;
+    const before = document.activeElement;
     if (!el.open) el.showModal();
-    return () => el.close();
+    return () => {
+      el.close();
+      if (before instanceof HTMLElement) before.focus({ preventScroll: true }); // back to the button that opened it
+    };
   }, [open]);
 
   if (!open) return null;

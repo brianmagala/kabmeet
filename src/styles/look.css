@@ -6,11 +6,28 @@
   --mark-crest: #e08e00;
   --mark-beak: var(--indaba-deep-green);
   --mark-eye: var(--indaba-deep-green);
+  --streak: #a85a00;
+  --kab-blue-text: #0067a8;
+  /* Heights of the frame, for everything that sticks under the header or floats over the bar on phones. */
+  --header-h: 3.5rem;
+  --bar-h: calc(3.75rem + env(safe-area-inset-bottom));
+}
+@media (min-width: 640px) {
+  :root {
+    --header-h: 4rem;
+  }
+}
+@media (min-width: 1024px) {
+  :root {
+    --bar-h: 0px;
+  }
 }
 .dark {
   --mark-crest: #ffc21f;
   --mark-beak: var(--accent);
   --mark-eye: var(--mist);
+  --streak: var(--amber-gold);
+  --kab-blue-text: #6cc1f5;
 }
 
 /* ---- The mark ---- */
@@ -39,4 +56,453 @@
   --mark-crest: currentColor;
   --mark-beak: currentColor;
   --mark-eye: currentColor;
+}
+/* A signal runs through the crest while the pointer is on the logo. */
+.kab-mark-crest path {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+@media (hover: hover) {
+  .kab-logo-link:hover .kab-mark-crest path {
+    animation: kab-signal 420ms ease-in-out;
+  }
+}
+.kab-mark-crest g:nth-child(2) path { animation-delay: 60ms; }
+.kab-mark-crest g:nth-child(3) path { animation-delay: 120ms; }
+.kab-mark-crest g:nth-child(4) path { animation-delay: 180ms; }
+@keyframes kab-signal {
+  45% {
+    transform: scale(1.16);
+  }
+}
+
+/* ---- Skip link: only seen when the keyboard reaches it ---- */
+.kab-skip {
+  position: fixed;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 60;
+  border-radius: 9999px;
+  background: var(--sun-yellow);
+  color: var(--night-forest);
+  padding: 0.6rem 1.1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.kab-skip:not(:focus) {
+  clip-path: inset(50%);
+  height: 1px;
+  width: 1px;
+  overflow: hidden;
+  padding: 0;
+}
+
+/* ---- Header: dark glass with a thin edge ---- */
+.kab-header {
+  padding-top: env(safe-area-inset-top);
+  border-bottom: 1px solid var(--panel-edge);
+  background: color-mix(in srgb, var(--bg-canvas) 95%, transparent);
+  transition: background-color var(--motion-base) linear;
+}
+@media (min-width: 1024px) {
+  .kab-header {
+    background: color-mix(in srgb, var(--bg-canvas) 72%, transparent);
+    backdrop-filter: blur(18px) saturate(1.5);
+  }
+}
+.kab-nav-link {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 0.7rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--text-muted);
+  transition: color var(--motion-fast) linear;
+}
+@media (min-width: 1280px) {
+  .kab-nav-link {
+    padding: 0 0.95rem;
+  }
+}
+.kab-nav-link:focus-visible {
+  outline-offset: -4px;
+  border-radius: 12px;
+}
+.kab-nav-link[aria-current="page"] {
+  color: var(--text-primary);
+}
+@media (hover: hover) {
+  .kab-nav-link:hover {
+    color: var(--text-primary);
+  }
+}
+.kab-nav-line {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  width: 100px;
+  height: 2px;
+  transform-origin: 0 50%;
+  background: var(--accent-text);
+  box-shadow: 0 0 16px 1px color-mix(in srgb, var(--accent) 65%, transparent);
+  opacity: 0;
+  transition: opacity var(--motion-base) linear;
+}
+.kab-nav-line[data-moves="true"] {
+  transition:
+    transform 240ms var(--ease-out),
+    opacity var(--motion-base) linear;
+}
+:root[data-data-saver="true"] .kab-nav-line {
+  transition: none;
+}
+.kab-streak {
+  display: inline-flex;
+  height: 2.5rem;
+  align-items: center;
+  gap: 0.3rem;
+  border-radius: 9999px;
+  padding: 0 0.6rem;
+  color: var(--text-muted);
+}
+.kab-streak[data-lit="true"] {
+  color: var(--streak);
+}
+.kab-avatar-button {
+  display: inline-flex;
+  height: 2.75rem;
+  width: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+.kab-avatar-button:active {
+  transform: scale(0.95);
+}
+@media (hover: hover) {
+  .kab-streak:hover {
+    background: var(--border-subtle);
+  }
+  .kab-avatar-button:hover svg circle:first-child {
+    stroke: var(--accent-text);
+  }
+}
+
+/* ---- Bar on phones and tablets ---- */
+.kab-shell[data-bar="true"] {
+  padding-bottom: var(--bar-h);
+}
+.kab-bar {
+  border-top: 1px solid var(--panel-edge);
+  background: color-mix(in srgb, var(--bg-canvas) 97%, transparent);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.kab-bar-item {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  height: 3.75rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.kab-bar-item:focus-visible {
+  outline-offset: -4px;
+}
+.kab-bar-item[data-active="true"] {
+  color: var(--accent-text);
+}
+.kab-bar-item[data-active="true"]::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  width: 2rem;
+  height: 2px;
+  background: var(--accent-text);
+  box-shadow: 0 0 14px 1px var(--accent);
+}
+.kab-bar-item[data-active="true"] svg {
+  animation: kab-bounce 380ms var(--ease-out);
+}
+:root[data-data-saver="true"] .kab-bar-item svg {
+  animation: none;
+}
+@keyframes kab-bounce {
+  35% {
+    transform: translateY(-5px) scale(1.08);
+  }
+  70% {
+    transform: translateY(1px);
+  }
+}
+
+/* ---- Profile menu: a card under the picture, a sheet from the bottom on phones ---- */
+.kab-menu,
+.kab-pop {
+  border: 1px solid var(--panel-edge);
+  border-radius: 16px;
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 32px 80px -24px rgba(0, 0, 0, 0.6);
+}
+.kab-menu {
+  position: fixed;
+  inset: calc(env(safe-area-inset-top) + var(--header-h) + 0.4rem) max(1.5rem, calc(50vw - 38rem)) auto auto;
+  margin: 0;
+  width: 20.5rem;
+  max-height: calc(100dvh - var(--header-h) - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform-origin: 90% 0;
+}
+.kab-menu[open] {
+  animation: kab-menu-in var(--motion-base) var(--ease-out);
+}
+.kab-menu::backdrop {
+  background: transparent;
+}
+@keyframes kab-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+}
+@media (max-width: 1023px) {
+  .kab-menu {
+    inset: auto 0 0;
+    margin: 0 auto;
+    width: 100%;
+    max-width: 34rem;
+    max-height: 86dvh;
+    border-width: 1px 0 0;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .kab-menu[open] {
+    animation: kab-sheet-in var(--motion-slow) var(--ease-out);
+  }
+  .kab-menu::backdrop {
+    background: rgba(4, 14, 11, 0.72);
+  }
+}
+@keyframes kab-sheet-in {
+  from {
+    transform: translateY(60%);
+    opacity: 0;
+  }
+}
+.kab-menu-head {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1.1rem 1.1rem 1rem;
+  background:
+    radial-gradient(var(--dot) 1px, transparent 1.4px) 0 0 / 14px 14px,
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent);
+}
+.kab-menu-part {
+  border-top: 1px solid var(--panel-edge);
+  padding: 0.4rem;
+}
+.kab-menu-item {
+  display: flex;
+  width: 100%;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.8rem;
+  border-radius: 10px;
+  padding: 0.4rem 0.75rem;
+  text-align: left;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.kab-menu-item[aria-current="page"] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.kab-menu-item:focus-visible {
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .kab-menu-item:hover {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+}
+.kab-toggle {
+  position: relative;
+  flex: none;
+  width: 2.5rem;
+  height: 1.4rem;
+  border-radius: 9999px;
+  border: 1px solid var(--text-muted);
+  transition: background-color var(--motion-fast) linear;
+}
+.kab-toggle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0.2rem;
+  width: 0.9rem;
+  height: 0.9rem;
+  margin-top: -0.45rem;
+  border-radius: 9999px;
+  background: var(--text-muted);
+  transition: transform var(--motion-base) var(--ease-out);
+}
+[aria-checked="true"] > .kab-toggle {
+  border-color: transparent;
+  background: var(--accent);
+}
+[aria-checked="true"] > .kab-toggle::after {
+  background: var(--night-forest);
+  transform: translateX(1.1rem);
+}
+
+/* The bell opens a card of the same kind. */
+.kab-pop {
+  animation: kab-menu-in var(--motion-base) var(--ease-out);
+  transform-origin: 90% 0;
+}
+
+/* ---- Short messages ---- */
+.kab-toasts {
+  pointer-events: none;
+  position: fixed;
+  z-index: 50;
+  right: 1rem;
+  bottom: calc(var(--bar-h) + 1rem);
+  display: flex;
+  width: min(24rem, calc(100vw - 2rem));
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.kab-toast {
+  --tone: var(--accent-text);
+  pointer-events: auto;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  overflow: hidden;
+  border: 1px solid var(--panel-edge);
+  border-radius: 12px;
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  padding: 0 0.35rem 0 0.9rem;
+  box-shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.6);
+  animation: kab-toast-in 260ms var(--ease-out);
+  transition:
+    opacity var(--motion-base) linear,
+    transform var(--motion-base) var(--ease-out);
+}
+.kab-toast[data-tone="error"] {
+  --tone: var(--danger-text);
+}
+.kab-toast[data-tone="info"] {
+  --tone: var(--kab-blue-text);
+}
+.kab-toast[data-leaving="true"] {
+  opacity: 0;
+  transform: translateX(28px);
+}
+:root[data-data-saver="true"] .kab-toast {
+  animation: none;
+}
+.kab-toast-icon {
+  width: 1.1rem;
+  height: 1.1rem;
+  flex: none;
+  color: var(--tone);
+}
+.kab-toast-time {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  transform-origin: 0 50%;
+  background: var(--tone);
+  animation: kab-toast-time linear forwards;
+}
+.kab-toast:is(:hover, :focus-within) .kab-toast-time {
+  animation-play-state: paused;
+}
+:root[data-data-saver="true"] .kab-toast-time {
+  display: none;
+}
+@keyframes kab-toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+}
+@keyframes kab-toast-time {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* ---- Offline and slow ---- */
+.kab-notice {
+  position: fixed;
+  z-index: 45;
+  left: 1rem;
+  right: 1rem;
+  bottom: calc(var(--bar-h) + 1rem);
+  display: flex;
+  max-width: 26rem;
+  align-items: center;
+  gap: 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--amber-gold) 55%, transparent);
+  border-radius: 12px;
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  padding: 0.7rem 0.9rem;
+  box-shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.6);
+}
+
+/* ---- Tips on buttons (frame/Tips.tsx) ---- */
+.kab-tip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  pointer-events: none;
+  max-width: 18rem;
+  border: 1px solid var(--panel-edge);
+  border-radius: 8px;
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  padding: 0.35rem 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.6);
+}
+.kab-tip:popover-open {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  animation: kab-tip-in var(--motion-fast) var(--ease-out);
+}
+@keyframes kab-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+.kab-kbd {
+  display: inline-flex;
+  min-width: 1.5em;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 0.1em 0.4em;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+  color: var(--text-muted);
 }

@@ -159,6 +159,7 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  // frame/Toasts.tsx shows them and takes them away when their time is over.
   const pushToast = useCallback(
     (message: string, tone: ToastItem['tone'] = 'info') => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -166,9 +167,8 @@ export function KabmeetProvider({ children }: { children: React.ReactNode }) {
         if (prev.some((t) => t.message === message)) return prev;
         return [...prev.slice(-2), { id, message, tone }];
       });
-      window.setTimeout(() => dismissToast(id), 4200);
     },
-    [dismissToast],
+    [],
   );
 
   // Monitor browser Network Information API for poor/slow network conditions

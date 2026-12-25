@@ -176,31 +176,12 @@ export function KabmeetLoadingCard({
   );
 }
 
-/**
- * Top thread: a thin Signal Green bar with a Sun Yellow head directly below the header
- * when moving between pages or running background requests.
- */
-export function TopThread({
-  active,
-  slow,
-}: {
-  active: boolean;
-  slow: boolean;
-}) {
-  if (!active && !slow) return null;
-
+/** The thin edge of the header runs while a page or an answer is on its way. Yellow when the connection is slow. */
+export function TopThread({ active, slow }: { active: boolean; slow: boolean }) {
+  if (!active) return null;
   return (
-    <div
-      aria-hidden="true"
-      className={`kab-top-thread fixed left-0 right-0 top-16 z-40 h-[3px] overflow-hidden ${
-        slow ? 'kab-top-thread-slow' : ''
-      }`}
-    >
-      <div className="kab-top-thread-sweep">
-        <span className="kab-top-thread-head" />
-      </div>
+    <div aria-hidden="true" className={`kab-top-thread ${slow ? 'kab-top-thread-slow' : ''}`}>
+      <div className="kab-top-thread-sweep" />
     </div>
   );
 }
-
-export const TopNetworkBar = TopThread;
