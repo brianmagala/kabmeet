@@ -781,12 +781,13 @@ export function RoomPage() {
       {session.stream && isOrganizer && <StillSender sessionId={session.id} stream={activeVideoStream} />}
 
       {/* Main Stage + Side Panel */}
-      <div className="grid gap-4 lg:grid-cols-12">
+      {/* grid-cols-1: without it the widest thing inside decides the width, and the room is wider than a phone. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Reflowing Video Grid */}
         <div
           className={`${
             sidePanel === 'none' ? 'lg:col-span-12' : 'lg:col-span-8'
-          } flex flex-col gap-3`}
+          } flex min-w-0 flex-col gap-3`}
         >
           {/* Any click on the page starts the sound (see useRoomVideo), so the button needs no handler. */}
           {video.soundBlocked && (
@@ -1144,7 +1145,7 @@ export function RoomPage() {
 
         {/* Side Drawer: Chat / Workspace / People & Host Controls */}
         {sidePanel !== 'none' && (
-          <aside className="flex h-[540px] flex-col rounded-xl border border-border bg-surface p-4 lg:col-span-4">
+          <aside className="flex h-[540px] min-w-0 flex-col rounded-xl border border-border bg-surface p-4 lg:col-span-4">
             {sidePanel === 'chat' && (
               <ChatPanel
                 variant="room"

@@ -268,7 +268,7 @@ export function ChatPanel({ state, connected, queuedCount, sendingChat, emit, is
                 ? 'Say something...'
                 : 'Sign in to chat'
           }
-          className="h-10 flex-1 rounded-full border border-border bg-background px-3.5 text-xs text-foreground"
+          className="h-10 min-w-0 flex-1 rounded-full border border-border bg-background px-3.5 text-xs text-foreground"
         />
         <button
           type="submit"
