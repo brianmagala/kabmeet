@@ -11,7 +11,7 @@ What it is, where to get it, what machine it needs and a troubleshooting table a
 
 **For the university IT team:** hand over `docs/IT-CHECKLIST.pdf` (one page, source `docs/IT-CHECKLIST.md`; rebuild with `npx tsx scripts/build-it-checklist.ts`). When the three values come back, `npm run check:video` tells you in plain words whether video is ready.
 
-Kabmeet works without video: Rooms show "Video is not configured on this server" and chat, hands and the workspace still run. To turn video on:
+Without LiveKit, small rooms still have camera, microphone and screen share: the browsers send them straight to each other, which suits a handful of people. For a class, set LiveKit up:
 
 1. Start LiveKit: edit `infra/livekit/livekit.yaml` (key pair, TURN domain, certificate paths), then `docker compose -f infra/livekit/docker-compose.yml up -d`.
 2. In Kabmeet's `.env` set `LIVEKIT_URL` (the `wss://` address browsers use), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`. Restart Kabmeet.
@@ -22,7 +22,7 @@ Kabmeet works without video: Rooms show "Video is not configured on this server"
 |---|---|---|
 | 7880 | TCP | Signalling (behind the HTTPS proxy) |
 | 7881 | TCP | Media fallback when UDP is blocked |
-| 50000-50200 | UDP | Media |
+| 7882 | UDP | Media (one port shared by everyone) |
 | 3478 | UDP | TURN |
 | 5349 | TCP | TURN over TLS |
 
@@ -33,7 +33,7 @@ University networks often block UDP and unusual ports. Without TURN, students on
 - A join token lasts 10 minutes and is only needed to connect.
 - Hosts, moderators, lecturers, admins and SPEAKER accounts may publish. A member may publish only after the host approves their raised hand; the host can mute them or send them back to the audience at any time, and the media server is told straight away.
 - People waiting in the waiting room, and people outside a private class, get no token.
-- Capacity: plan roughly 50 viewers and up to 12 publishers per room on a 4-core server; measure before relying on it.
+- Capacity: plan a 4-core server with about 200 Mbps of upload for 100 viewers. In a local test LiveKit 1.9.4 carried one 720p speaker to 100 viewers at about 100 Mbps and 1.5 cores, and four speakers at about 170 Mbps and 2 cores. Run `lk perf load-test` on the real server before relying on it.
 
 ## 3. Sign-in cookies and the reverse proxy
 The browser app stays signed in with two cookies: `kab_session` (httpOnly, `SameSite=Lax`, holds the sign-in token) and `kab_csrf` (readable by the page, checked on every write). Behind Nginx or Caddy:
